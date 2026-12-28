@@ -17,6 +17,11 @@ import {
   ListChecks,
   Volume2,
   VolumeX,
+  Mic,
+  Square,
+  Settings,
+  MessageCircle,
+  Trash2,
 } from "lucide-react";
 import "./styles.css";
 
@@ -29,6 +34,17 @@ function App() {
   const [now, time] = useState(new Date()),
     [stats, update] = useState(null);
   const [connection, setConnection] = useState("connecting");
+  const [voiceState, setVoiceState] = useState("idle");
+  const [transcript, setTranscript] = useState("");
+  const [voiceError, setVoiceError] = useState("");
+  const [history, setHistory] = useState([]);
+  const [voiceSettings, setVoiceSettings] = useState(false);
+  const [wakeEnabled, setWakeEnabled] = useState(false);
+  const [wakeAvailable, setWakeAvailable] = useState(false);
+  const [wakeReason, setWakeReason] = useState("Checking wake-word support…");
+  const [speechRate, setSpeechRate] = useState(1);
+  const [speechVolume, setSpeechVolume] = useState(1);
+  const [audioLevel, setAudioLevel] = useState(0);
   const [tasks, setTasks] = useState(() =>
     JSON.parse(localStorage.getItem("jarvis.tasks") || "[]"),
   );
@@ -36,6 +52,15 @@ function App() {
     [reply, say] = useState(""),
     [voice, toggle] = useState(false);
   const input = useRef();
+  const recorder = useRef();
+  const mediaStream = useRef();
+  const audioContext = useRef();
+  const analyser = useRef();
+  const silenceTimer = useRef();
+  const speakingAudio = useRef();
+  const muted = useRef(true);
+  const pendingSpeech = useRef("");
+  const socketRef = useRef();
   const [pulse, trigger] = useState(0);
   const [paused, pause] = useState(
     () => matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -56,11 +81,57 @@ function App() {
       const protocol = location.protocol === "https:" ? "wss" : "ws";
       socket = new WebSocket(`${protocol}://${location.host}/ws`);
       window.jarvisSocket = socket;
+      socketRef.current = socket;
       socket.onopen = () => setConnection("online");
       socket.onmessage = ({ data }) => {
         const event = JSON.parse(data);
         if (event.type === "metrics") update(event.data);
         if (event.type === "connected") setConnection("online");
+        if (event.type === "voice_status") {
+          setWakeAvailable(Boolean(event.data.wake_word_available));
+          setWakeReason(event.data.wake_word_reason || "Wake word unavailable.");
+        }
+        if (event.type === "listening_started") {
+          setVoiceError("");
+          setVoiceState("listening");
+        }
+        if (event.type === "listening_stopped") setVoiceState("processing");
+        if (event.type === "processing") setVoiceState("processing");
+        if (event.type === "speaking_started") setVoiceState("speaking");
+        if (event.type === "speaking_stopped") setVoiceState("idle");
+        if (event.type === "transcription") {
+          setTranscript(event.text || "");
+          if (event.text) setHistory((items) => [...items.slice(-19), { role: "YOU", text: event.text }]);
+          setVoiceState("processing");
+        }
+        if (event.type === "response") {
+          const text = event.text || "";
+          say(text);
+          setVoiceState(event.action === "stop_speaking" ? "idle" : "speaking");
+          setHistory((items) => [...items.slice(-19), { role: "JARVIS", text }]);
+          if (event.action === "add_task" && event.task) {
+            setTasks((items) => [...items, { id: Date.now(), name: event.task, done: false }]);
+          }
+          if (event.action === "stop_speaking") stopSpeaking();
+          else {
+            pendingSpeech.current = text;
+            window.setTimeout(() => {
+              if (pendingSpeech.current === text) {
+                pendingSpeech.current = "";
+                speak(text);
+              }
+            }, 150);
+          }
+        }
+        if (event.type === "speech_audio") {
+          pendingSpeech.current = "";
+          playSpeech(event.data, event.mime || "audio/wav");
+        }
+        if (event.type === "voice_error") {
+          setVoiceState("error");
+          setVoiceError(event.message || "Voice input failed.");
+          say(event.message || "Voice input failed.");
+        }
       };
       socket.onerror = () => setConnection("offline");
       socket.onclose = () => {
@@ -77,6 +148,7 @@ function App() {
       clearInterval(clockTimer);
       clearTimeout(retry);
       socket?.close();
+      socketRef.current = null;
       delete window.jarvisSocket;
     };
   }, []);
@@ -86,6 +158,114 @@ function App() {
   );
   const pending = tasks.filter((x) => !x.done);
   const clock = now.toLocaleTimeString("en-GB");
+  function stopSpeaking() {
+    pendingSpeech.current = "";
+    speechSynthesis?.cancel();
+    speakingAudio.current?.pause();
+    speakingAudio.current = null;
+    setVoiceState("idle");
+    if (socketRef.current?.readyState === WebSocket.OPEN) {
+      socketRef.current.send(JSON.stringify({ type: "speaking_stopped" }));
+    }
+  }
+  function speak(text) {
+    if (!text || muted.current || !("speechSynthesis" in window)) {
+      setVoiceState("idle");
+      return;
+    }
+    speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = speechRate;
+    utterance.volume = speechVolume;
+    utterance.onend = () => setVoiceState("idle");
+    utterance.onerror = () => setVoiceState("idle");
+    speechSynthesis.speak(utterance);
+  }
+  function playSpeech(data, mime) {
+    if (muted.current) {
+      setVoiceState("idle");
+      return;
+    }
+    const audio = new Audio(`data:${mime};base64,${data}`);
+    speakingAudio.current = audio;
+    audio.onended = () => {
+      speakingAudio.current = null;
+      setVoiceState("idle");
+    };
+    audio.onerror = () => speak(reply);
+    audio.play().catch(() => speak(reply));
+  }
+  function stopListening() {
+    cancelAnimationFrame(silenceTimer.current);
+    if (recorder.current?.state === "recording") recorder.current.stop();
+    mediaStream.current?.getTracks().forEach((track) => track.stop());
+    mediaStream.current = null;
+    audioContext.current?.close();
+    audioContext.current = null;
+    setAudioLevel(0);
+  }
+  async function startListening() {
+    if (voiceState === "listening" || connection !== "online") return;
+    stopSpeaking();
+    setVoiceError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      mediaStream.current = stream;
+      const type = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : "audio/webm";
+      const chunks = [];
+      const media = new MediaRecorder(stream, { mimeType: type });
+      recorder.current = media;
+      media.ondataavailable = (event) => event.data.size && chunks.push(event.data);
+      media.onstop = async () => {
+        const blob = new Blob(chunks, { type });
+        const bytes = await blob.arrayBuffer();
+        if (socketRef.current?.readyState === WebSocket.OPEN) {
+          socketRef.current.send(bytes);
+          socketRef.current.send(JSON.stringify({ type: "audio_end" }));
+        }
+        chunks.length = 0;
+      };
+      socketRef.current.send(JSON.stringify({
+        type: "audio_start",
+        tasks,
+        voice_options: { rate: speechRate, volume: speechVolume },
+      }));
+      media.start(250);
+      setVoiceState("listening");
+      const context = new AudioContext();
+      const source = context.createMediaStreamSource(stream);
+      const meter = context.createAnalyser();
+      meter.fftSize = 256;
+      source.connect(meter);
+      audioContext.current = context;
+      analyser.current = meter;
+      const levels = new Uint8Array(meter.fftSize);
+      const started = performance.now();
+      let quietSince = 0;
+      const monitor = () => {
+        if (recorder.current?.state !== "recording") return;
+        meter.getByteTimeDomainData(levels);
+        const level = Math.min(1, levels.reduce((sum, value) => sum + Math.abs(value - 128), 0) / levels.length / 40);
+        setAudioLevel(level);
+        const nowMs = performance.now();
+        if (level < 0.035) quietSince ||= nowMs;
+        else quietSince = 0;
+        if (nowMs - started > 900 && quietSince && nowMs - quietSince > 1200) {
+          stopListening();
+          return;
+        }
+        silenceTimer.current = requestAnimationFrame(monitor);
+      };
+      silenceTimer.current = requestAnimationFrame(monitor);
+    } catch (error) {
+      setVoiceState("error");
+      setVoiceError(error?.name === "NotAllowedError" ? "Microphone permission was denied." : "Microphone is unavailable.");
+    }
+  }
   function run(raw) {
     const cmd = raw.trim(),
       task = cmd.match(/^add task\s+(.+)/i);
@@ -115,12 +295,8 @@ function App() {
     trigger((p) => p + 1);
     say(answer);
     set("");
-    if (connection === "online") {
-      window.jarvisSocket?.send(JSON.stringify({ type: "command", command: cmd }));
-    }
     if (voice) {
-      speechSynthesis.cancel();
-      if (answer) speechSynthesis.speak(new SpeechSynthesisUtterance(answer));
+      speak(answer);
     }
   }
   function add() {
@@ -170,8 +346,10 @@ function App() {
             <button
               title={voice ? "Mute responses" : "Speak responses"}
               onClick={() => {
-                speechSynthesis.cancel();
-                toggle(!voice);
+                const enabled = !voice;
+                muted.current = !enabled;
+                toggle(enabled);
+                if (!enabled) stopSpeaking();
               }}
             >
               {voice ? <Volume2 /> : <VolumeX />}
@@ -210,12 +388,12 @@ function App() {
             <i className={connection === "online" ? "online" : "offline"} />
             {connection === "online" ? "LIVE LINK" : "LOCAL MODE"}
           </div>
-          <Core paused={paused} pulse={pulse} />
+          <Core paused={paused} pulse={pulse} voiceState={voiceState} audioLevel={audioLevel} />
           <h1>
             Good {h < 12 ? "morning" : h < 17 ? "afternoon" : "evening"},{" "}
             <em>Ahsan.</em>
           </h1>
-          <p role="status">{reply || "How can I help you today?"}</p>
+          <p role="status">{voiceError || transcript || reply || "How can I help you today?"}</p>
         </article>
         <section>
           <small>
@@ -263,6 +441,45 @@ function App() {
         </section>
       </main>
       <aside>
+        <div className="voice-controls" aria-label="Voice controls">
+          <button
+            className={"mic-button voice-" + voiceState}
+            title={voiceState === "listening" ? "Stop listening" : "Push to talk"}
+            onClick={voiceState === "listening" ? stopListening : startListening}
+            disabled={connection !== "online" || voiceState === "processing"}
+          >
+            {voiceState === "listening" ? <Square /> : <Mic />}
+            <span>{voiceState === "listening" ? "Stop listening" : "Push to talk"}</span>
+          </button>
+          <button title="Stop speaking" onClick={stopSpeaking}>
+            <VolumeX /> Stop speaking
+          </button>
+          <button title="Voice settings" onClick={() => setVoiceSettings(!voiceSettings)}>
+            <Settings />
+          </button>
+        </div>
+        <div className="voice-status" aria-live="polite">
+          <span className={"state-dot " + voiceState} />
+          {voiceState === "listening" ? "Listening… speak now" : voiceState === "processing" ? "Processing locally…" : voiceState === "speaking" ? "Speaking…" : voiceState === "error" ? voiceError : "Push-to-talk is ready"}
+          {voiceState === "listening" && <b>{Math.round(audioLevel * 100)}%</b>}
+        </div>
+        {voiceSettings && (
+          <div className="voice-settings">
+            <label>
+              Speech speed <output>{speechRate.toFixed(1)}×</output>
+              <input type="range" min="0.6" max="1.4" step="0.1" value={speechRate} onChange={(e) => setSpeechRate(Number(e.target.value))} />
+            </label>
+            <label>
+              Speech volume <output>{Math.round(speechVolume * 100)}%</output>
+              <input type="range" min="0" max="1" step="0.05" value={speechVolume} onChange={(e) => setSpeechVolume(Number(e.target.value))} />
+            </label>
+            <label className="wake-toggle">
+              <input type="checkbox" checked={wakeEnabled} disabled={!wakeAvailable} onChange={(e) => setWakeEnabled(e.target.checked)} />
+              Enable “Hey Jarvis” wake word
+            </label>
+            <small>{wakeAvailable ? "Continuous listening is opt-in." : wakeReason}</small>
+          </div>
+        )}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -295,6 +512,12 @@ function App() {
             </button>
           ))}
         </nav>
+        <section className="conversation">
+          <small><MessageCircle /> Conversation history <button title="Clear conversation" onClick={() => setHistory([])}><Trash2 /></button></small>
+          <div className="conversation-list">
+            {history.length ? history.map((item, index) => <p key={index}><b>{item.role}</b>{item.text}</p>) : <p className="history-empty">Voice replies will appear here.</p>}
+          </div>
+        </section>
       </aside>
     </>
   );

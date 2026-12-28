@@ -14,3 +14,8 @@ __pycache__/
 .vscode/
 models/
 recordings/
+audio/
+*.wav
+*.webm
+.pytest_cache/
+test_audio/

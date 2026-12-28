@@ -253,6 +253,56 @@ canvas,
   width: 100%;
   height: 100%;
 }
+.voice-waves,
+.voice-bars {
+  position: absolute;
+  inset: 13%;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+}
+.voice-waves {
+  border: 2px solid #6ffaff;
+  box-shadow: 0 0 22px #38eaff88, inset 0 0 22px #38eaff44;
+}
+.voice-bars {
+  inset: 27%;
+  background: repeating-conic-gradient(
+    from 0deg,
+    #64faff calc(2deg + var(--audio-level) * 8deg),
+    transparent calc(2deg + var(--audio-level) * 8deg) 12deg
+  );
+  mask: radial-gradient(circle, transparent 47%, black 48% 53%, transparent 54%);
+}
+.core.voice-listening .voice-waves {
+  opacity: 0.72;
+  animation: voice-wave 1.6s ease-out infinite;
+}
+.core.voice-listening .voice-bars {
+  opacity: calc(0.2 + var(--audio-level) * 0.8);
+  transform: scale(calc(1 + var(--audio-level) * 0.18));
+}
+.core.voice-processing {
+  background: radial-gradient(circle, #633eea88 15%, #2332c866 38%, transparent 70%);
+}
+.core.voice-processing canvas {
+  filter: hue-rotate(42deg) drop-shadow(0 0 10px #9c67ff99);
+}
+.core.voice-speaking .voice-waves {
+  opacity: 0.35;
+  animation: voice-wave 2.2s ease-in-out infinite reverse;
+}
+.core.voice-speaking canvas {
+  filter: hue-rotate(125deg) drop-shadow(0 0 12px #27f3ff99);
+}
+.core.voice-error canvas {
+  filter: hue-rotate(300deg) saturate(1.5) drop-shadow(0 0 9px #ff5a6b88);
+}
+@keyframes voice-wave {
+  0% { transform: scale(0.84); opacity: 0.05; }
+  45% { opacity: 0.75; }
+  100% { transform: scale(1.28); opacity: 0; }
+}
 canvas {
   filter: drop-shadow(0 0 6px #269cff66);
 }
@@ -364,6 +414,80 @@ aside {
   width: min(730px, 92%);
   margin: 0 auto 4.5vh;
 }
+.voice-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin-bottom: 10px;
+}
+.voice-controls button {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #0d1a30cc;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.voice-controls .mic-button {
+  color: #b9faff;
+  border-color: #45eaff70;
+  box-shadow: 0 0 18px #24dff522;
+}
+.voice-controls .mic-button.voice-listening {
+  color: #071729;
+  background: #75faff;
+  animation: mic-pulse 1.2s ease-in-out infinite;
+}
+.voice-controls svg { width: 16px; height: 16px; }
+.voice-status {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 23px;
+  color: var(--muted);
+  font: 11px var(--mono);
+  text-align: center;
+}
+.voice-status b { color: var(--ice); }
+.state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #71819c;
+}
+.state-dot.listening { background: #6ffaff; box-shadow: 0 0 12px #6ffaff; }
+.state-dot.processing { background: #b083ff; box-shadow: 0 0 12px #b083ff; }
+.state-dot.speaking { background: #38eaff; box-shadow: 0 0 12px #38eaff; }
+.state-dot.error { background: #ff6b77; box-shadow: 0 0 12px #ff6b77; }
+.voice-settings {
+  margin: 8px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 15px;
+  background: #0c1830d9;
+  color: #b8c9e0;
+  font-size: 13px;
+}
+.voice-settings label { display: block; margin: 8px 0; }
+.voice-settings output { float: right; color: var(--ice); font-family: var(--mono); }
+.voice-settings input[type="range"] { width: 100%; accent-color: var(--ice); }
+.voice-settings .wake-toggle { display: flex; gap: 8px; align-items: center; }
+.voice-settings small { display: block; color: var(--muted); font-size: 11px; line-height: 1.35; }
+.conversation {
+  margin-top: 15px;
+  padding: 14px 17px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #0b162bc9;
+}
+.conversation small { font-size: 14px; }
+.conversation small button { margin-left: auto; }
+.conversation-list { max-height: 120px; overflow: auto; margin-top: 7px; }
+.conversation-list p { margin: 6px 0; font-size: 12px; text-align: left; }
+.conversation-list p b { margin-right: 6px; color: var(--ice); font: 11px var(--mono); }
+.conversation-list .history-empty { color: var(--muted); }
+@keyframes mic-pulse { 50% { box-shadow: 0 0 24px #45eaff99; } }
 form {
   padding: 10px 12px 10px 23px;
   border: 1px solid transparent;

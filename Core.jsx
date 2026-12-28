@@ -37,7 +37,7 @@ void main(){
  #endif
 }`;
 
-export default function Core({ paused, pulse }) {
+export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 0 }) {
   const host = useRef(),
     control = useRef({}),
     [fallback, fail] = useState(false);
@@ -209,11 +209,13 @@ export default function Core({ paused, pulse }) {
   }, []);
   return (
     <div
-      className={"core" + (fallback ? " fallback" : "")}
+      className={"core voice-" + voiceState + (fallback ? " fallback" : "")}
       ref={host}
       aria-hidden="true"
     >
       <div className="ticks" />
+      <div className="voice-waves" style={{ "--audio-level": audioLevel }} />
+      <div className="voice-bars" style={{ "--audio-level": audioLevel }} />
     </div>
   );
 }

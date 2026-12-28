@@ -1,2 +1,8 @@
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
+faster-whisper>=1.1.0,<2
+# Faster-Whisper's decoder currently expects PyAV's metadata_errors argument.
+av>=11,<14
+piper-tts>=1.2.0,<2
+# Optional: openwakeword also needs a compatible tflite-runtime wheel on Linux.
+# Install it separately when your Python/platform provides that wheel.
