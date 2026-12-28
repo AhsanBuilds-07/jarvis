@@ -24,7 +24,7 @@ voice_service = VoiceService()
 
 @app.get("/health")
 async def health() -> dict[str, str]:
-    return {"status": "ok", "service": "jarvis-backend", "phase": "3"}
+    return {"status": "ok", "service": "jarvis-backend", "phase": "4"}
 
 
 @app.get("/metrics")
