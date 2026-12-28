@@ -1,7 +1,10 @@
 import React, { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Hexagon,
+  Pause,
+  Play,
+  CircleHelp,
+  ClipboardCheck,
   AudioLines,
   ArrowUp,
   Activity,
@@ -12,75 +15,16 @@ import {
   Check,
   X,
   ListChecks,
-  Clock3,
   Volume2,
   VolumeX,
-  Terminal,
 } from "lucide-react";
 import "./styles.css";
 
-function Core() {
-  const canvas = useRef();
-  useEffect(() => {
-    const ctx = canvas.current.getContext("2d");
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let id,
-      last = -100;
-    function paint(ms) {
-      if (!still) id = requestAnimationFrame(paint);
-      if (ms - last < 60) return;
-      last = ms;
-      const t = ms / 1900;
-      ctx.clearRect(0, 0, 800, 800);
-      ctx.globalCompositeOperation = "lighter";
-      for (let j = 0; j < 95; j++) {
-        let a = (j * Math.PI) / 94;
-        ctx.fillStyle = j % 4 === 0 ? "#47ebff" : "#247cbb";
-        for (let k = 0; k < 175; k++) {
-          let b = (k * Math.PI * 2) / 175 + t * 0.22;
-          let r =
-            266 +
-            18 * Math.sin(5 * a + t * 2 + 3 * b) * Math.sin(a) +
-            11 * Math.cos(8 * a - 2 * b + t);
-          let x = r * Math.sin(a) * Math.cos(b),
-            y = r * Math.cos(a),
-            z = r * Math.sin(a) * Math.sin(b);
-          let size = 1.2 + (1.7 * (z / 300 + 1)) / 2;
-          ctx.globalAlpha = 0.18 + (0.68 * (z / 300 + 1)) / 2;
-          ctx.fillRect(
-            400 + 0.91 * x - 0.41 * y,
-            400 + 0.41 * x + 0.91 * y,
-            size,
-            size,
-          );
-        }
-      }
-      ctx.globalAlpha = 1;
-      for (let i = 0; i < 180; i++) {
-        let a = (Math.PI * i) / 90;
-        ctx.strokeStyle = i % 15 ? "#246080" : "#79efff";
-        ctx.lineWidth = i % 15 ? 1 : 3;
-        let r = i % 15 ? 337 : 350;
-        ctx.beginPath();
-        ctx.moveTo(330 * Math.cos(a) + 400, 330 * Math.sin(a) + 400);
-        ctx.lineTo(r * Math.cos(a) + 400, r * Math.sin(a) + 400);
-        ctx.stroke();
-      }
-      for (let i = 0; i < 4; i++) {
-        ctx.strokeStyle = i % 2 ? "#28789a" : "#68efff";
-        ctx.lineWidth = i % 2 ? 2 : 5;
-        let a = t * 0.28 + (i * Math.PI) / 2;
-        ctx.beginPath();
-        ctx.arc(400, 400, 359, a, a + 1);
-        ctx.stroke();
-      }
-    }
-    paint(0);
-    return () => cancelAnimationFrame(id);
-  }, []);
-  return <canvas width="800" height="800" ref={canvas} aria-hidden="true" />;
-}
-
+import Core from "./Core";
+import "@fontsource/space-grotesk/latin-400.css";
+import "@fontsource/space-grotesk/latin-500.css";
+import "@fontsource/space-grotesk/latin-600.css";
+import "@fontsource/ibm-plex-mono/latin-400.css";
 function App() {
   const [now, time] = useState(new Date()),
     [stats, update] = useState(null);
@@ -91,6 +35,16 @@ function App() {
     [reply, say] = useState(""),
     [voice, toggle] = useState(false);
   const input = useRef();
+  const [pulse, trigger] = useState(0);
+  const [paused, pause] = useState(
+    () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  useEffect(() => {
+    const query = matchMedia("(prefers-reduced-motion: reduce)");
+    const change = (e) => pause(e.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
   useEffect(() => {
     let alive = true;
     async function poll() {
@@ -143,6 +97,7 @@ function App() {
     else if (/^time$/i.test(cmd)) answer = "The time is " + clock + ".";
     else if (/^date$/i.test(cmd)) answer = now.toDateString();
     else if (/^clear$/i.test(cmd)) answer = "";
+    trigger((p) => p + 1);
     say(answer);
     set("");
     if (voice) {
@@ -159,16 +114,40 @@ function App() {
     <>
       <header>
         <strong>
-          <span className="logo">
-            <Hexagon size={38} />
-            <AudioLines size={20} />
-          </span>
+          <svg
+            className="logo"
+            width="42"
+            height="42"
+            viewBox="0 0 44 44"
+            aria-hidden="true"
+          >
+            <path
+              fill="currentColor"
+              d="M22 1 42 36 34 36 22 15 14 29 22 29 26 36 2 36Z"
+            />
+            <path fill="#928bff" d="M22 21 33 40 25 40 18 28Z" />
+          </svg>
           JARVIS
         </strong>
-        <div className="top">
-          <span className="tag">
-            <i /> LOCAL MODE
+        <div className="clock">
+          {clock}
+          <span>
+            {now
+              .toLocaleDateString("en-GB", {
+                weekday: "short",
+                day: "numeric",
+                month: "short",
+              })
+              .toUpperCase()}
           </span>
+        </div>
+        <div className="top">
+          <button
+            title={paused ? "Resume animation" : "Pause animation"}
+            onClick={() => pause(!paused)}
+          >
+            {paused ? <Play /> : <Pause />}
+          </button>
           {"speechSynthesis" in window && (
             <button
               title={voice ? "Mute responses" : "Speak responses"}
@@ -180,12 +159,13 @@ function App() {
               {voice ? <Volume2 /> : <VolumeX />}
             </button>
           )}
+          <span className="avatar">A</span>
         </div>
       </header>
       <main>
-        <section>
+        <section className="metrics">
           <small>
-            <Activity /> SYSTEM USAGE
+            <Activity /> System usage
           </small>
           {[
             [Cpu, "Processor", "cpu"],
@@ -208,23 +188,19 @@ function App() {
           </footer>
         </section>
         <article>
-          <div className="clock">
-            <Clock3 />
-            {clock} <span> / </span>
-            {now
-              .toLocaleDateString("en-GB", { day: "2-digit", month: "short" })
-              .toUpperCase()}
+          <div className="tag">
+            <i /> LOCAL MODE
           </div>
-          <Core />
+          <Core paused={paused} pulse={pulse} />
           <h1>
             Good {h < 12 ? "morning" : h < 17 ? "afternoon" : "evening"},{" "}
             <em>Ahsan.</em>
           </h1>
-          <p role="status">{reply || "What would you like to do?"}</p>
+          <p role="status">{reply || "How can I help you today?"}</p>
         </article>
         <section>
           <small>
-            <ListChecks /> MY TASKS
+            <ListChecks /> My tasks
             <button title="New task" onClick={add}>
               <Plus />
             </button>
@@ -257,6 +233,7 @@ function App() {
               ))
             ) : (
               <div className="empty">
+                <ClipboardCheck size={38} />
                 No tasks yet<button onClick={add}>+ Add your first task</button>
               </div>
             )}
@@ -273,7 +250,7 @@ function App() {
             run(value);
           }}
         >
-          <Terminal />
+          <AudioLines className="wave" />
           <input
             maxLength="180"
             ref={input}
@@ -287,8 +264,14 @@ function App() {
           </button>
         </form>
         <nav>
-          {["System status", "My tasks", "Add task", "Help"].map((x) => (
+          {[
+            [Activity, "System status"],
+            [ListChecks, "My tasks"],
+            [Plus, "Add task"],
+            [CircleHelp, "Help"],
+          ].map(([Icon, x]) => (
             <button key={x} onClick={() => (x === "Add task" ? add() : run(x))}>
+              <Icon />
               {x}
             </button>
           ))}
