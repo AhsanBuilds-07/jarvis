@@ -19,3 +19,6 @@ audio/
 *.webm
 .pytest_cache/
 test_audio/
+
+# Optional project-local Ollama runtime, model cache and process state
+.runtime/

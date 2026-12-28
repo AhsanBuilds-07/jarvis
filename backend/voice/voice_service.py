@@ -1,10 +1,7 @@
-"""Orchestrates bounded audio input, transcription and response events."""
-
+"""Capture is browser-initiated. One worker serializes CPU transcription."""
 import asyncio
-import base64
-from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 
-from backend.commands.command_handler import CommandHandler
 from backend.voice.audio_manager import AudioManager
 from backend.voice.speech_to_text import SpeechToText
 from backend.voice.text_to_speech import TextToSpeech
@@ -16,23 +13,17 @@ class VoiceService:
         self.stt = SpeechToText()
         self.tts = TextToSpeech()
         self.wake_word = WakeWord()
-        self.commands = CommandHandler()
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="whisper")
 
-    async def transcribe(self, audio: AudioManager, tasks: list[dict] | None = None) -> dict:
+    def _transcribe(self, audio):
         path = audio.temporary_file()
         try:
-            result = await asyncio.to_thread(self.stt.transcribe, path)
-            text = str(result.get("text", "")).strip()
-            response = self.commands.handle(text, tasks)
-            return {
-                "text": text,
-                "language": result.get("language"),
-                "response": response.response,
-                "action": response.action,
-                "task": response.task,
-            }
+            return self.stt.transcribe(path)
         finally:
             path.unlink(missing_ok=True)
+
+    async def transcribe(self, audio: AudioManager) -> dict:
+        return await asyncio.get_running_loop().run_in_executor(self.worker, self._transcribe, audio)
 
     def status(self) -> dict:
         return {

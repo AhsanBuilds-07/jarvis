@@ -1,122 +1,68 @@
 """FastAPI service for the local JARVIS dashboard."""
-
 import asyncio
-import base64
-import json
-from pathlib import Path
+import os
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from backend.ai import ollama_client
+from backend.ai.ai_config import Preferences
+from backend.config.settings import ROOT
+from backend.session import Session
 from backend.system_metrics import metrics
-
-ROOT = Path(__file__).resolve().parent
-DIST = ROOT / "dist"
-app = FastAPI(title="JARVIS local backend", version="3.0.0")
-
-
-from backend.voice.audio_manager import AudioManager
-from backend.voice.speech_to_text import VoiceDependencyError
 from backend.voice.voice_service import VoiceService
 
+DIST = ROOT / "dist"
+app = FastAPI(title="JARVIS local backend", version="5.0.0", docs_url=None, redoc_url=None)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 voice_service = VoiceService()
 
 
+@app.middleware("http")
+async def local_page(request, call_next):
+    response = await call_next(request)
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; connect-src 'self' ws://127.0.0.1:8765 ws://localhost:8765; "
+        "style-src 'self' 'unsafe-inline'; media-src 'self' data:; object-src 'none'; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    )
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 @app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok", "service": "jarvis-backend", "phase": "4"}
+async def health():
+    return {"status": "ok", "service": "jarvis-backend", "phase": "5", "pid": os.getpid()}
 
 
 @app.get("/metrics")
-async def get_metrics() -> dict[str, int]:
-    return metrics()
+async def get_metrics():
+    return await asyncio.to_thread(metrics)
 
 
 @app.get("/voice/status")
-async def voice_status() -> dict:
+async def voice_status():
     return voice_service.status()
+
+
+@app.get("/ai/status")
+async def ai_status():
+    return await ollama_client.status(Preferences().model)
 
 
 @app.websocket("/ws")
 async def events(websocket: WebSocket) -> None:
-    await websocket.accept()
-    audio = AudioManager()
-    tasks: list[dict] = []
-    voice_options = {"rate": 1.0, "volume": 1.0}
-    try:
-        await websocket.send_json({"type": "connected", "message": "Live link online"})
-        await websocket.send_json({"type": "voice_status", "data": voice_service.status()})
-        while True:
-            try:
-                message = await asyncio.wait_for(websocket.receive(), timeout=4)
-                if message.get("bytes") is not None:
-                    try:
-                        audio.append(message["bytes"])
-                    except ValueError as exc:
-                        await websocket.send_json({"type": "voice_error", "message": str(exc)})
-                        audio.reset()
-                    continue
-                message = message.get("text", "")
-                try:
-                    payload = json.loads(message)
-                except json.JSONDecodeError:
-                    await websocket.send_json({"type": "voice_error", "message": "Invalid message format."})
-                    continue
-                event_type = payload.get("type")
-                if event_type == "command":
-                    command = str(payload.get("command", ""))[:180]
-                    result = voice_service.commands.handle(command, payload.get("tasks", []))
-                    await websocket.send_json({"type": "command_ack", "command": command})
-                    await websocket.send_json({
-                        "type": "response",
-                        "text": result.response,
-                        "action": result.action,
-                        "task": result.task,
-                    })
-                elif event_type == "audio_start":
-                    audio.reset()
-                    tasks = payload.get("tasks", []) if isinstance(payload.get("tasks", []), list) else []
-                    options = payload.get("voice_options", {})
-                    if isinstance(options, dict):
-                        voice_options = options
-                    await websocket.send_json({"type": "listening_started"})
-                elif event_type == "audio_end":
-                    await websocket.send_json({"type": "listening_stopped"})
-                    await websocket.send_json({"type": "processing"})
-                    try:
-                        result = await voice_service.transcribe(audio, tasks)
-                        await websocket.send_json({"type": "transcription", **result})
-                        await websocket.send_json({
-                            "type": "response",
-                            "text": result["response"],
-                            "action": result.get("action"),
-                            "task": result.get("task"),
-                        })
-                        if voice_service.tts.available:
-                            audio_data = await asyncio.to_thread(
-                                voice_service.tts.synthesize,
-                                result["response"],
-                                float(voice_options.get("rate", 1.0)),
-                                float(voice_options.get("volume", 1.0)),
-                            )
-                            if audio_data:
-                                await websocket.send_json({"type": "speaking_started"})
-                                await websocket.send_json({
-                                    "type": "speech_audio",
-                                    "data": base64.b64encode(audio_data).decode("ascii"),
-                                    "mime": "audio/wav",
-                                })
-                    except (VoiceDependencyError, ValueError, OSError) as exc:
-                        await websocket.send_json({"type": "voice_error", "message": str(exc)})
-                elif event_type == "speaking_stopped":
-                    await websocket.send_json({"type": "speaking_stopped"})
-                elif event_type == "wake_word_status":
-                    await websocket.send_json({"type": "voice_status", "data": voice_service.status()})
-            except asyncio.TimeoutError:
-                pass
-            await websocket.send_json({"type": "metrics", "data": metrics()})
-    except WebSocketDisconnect:
+    origin = websocket.headers.get("origin")
+    if origin is not None and origin not in {"http://127.0.0.1:8765", "http://localhost:8765"}:
+        await websocket.close(code=1008)
         return
+    await websocket.accept()
+    try:
+        await Session(websocket, voice_service).run()
+    except (WebSocketDisconnect, OSError):
+        pass
 
 
 if DIST.is_dir():

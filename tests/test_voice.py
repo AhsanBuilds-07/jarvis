@@ -1,30 +1,14 @@
 import asyncio
-import json
 import unittest
+from unittest.mock import AsyncMock
 
-from app import events, voice_service
+from socket_fixture import socket
+
+from app import voice_service
+from backend.ai.ai_config import VoiceOptions
 from backend.commands.command_handler import CommandHandler
 from backend.voice.audio_manager import AudioManager
-from starlette.websockets import WebSocketDisconnect
-
-
-class FakeSocket:
-    def __init__(self, payload):
-        self.payload = payload
-        self.sent = []
-        self.used = False
-
-    async def accept(self):
-        return None
-
-    async def send_json(self, payload):
-        self.sent.append(payload)
-
-    async def receive(self):
-        if not self.used:
-            self.used = True
-            return {"type": "websocket.receive", "text": json.dumps(self.payload)}
-        raise WebSocketDisconnect()
+from backend.voice.playback import SpeechQueue, plain
 
 
 class VoiceTests(unittest.TestCase):
@@ -34,7 +18,7 @@ class VoiceTests(unittest.TestCase):
         self.assertIn("RAM usage", handler.handle("RAM kitni use ho rahi hai?").response)
         task = handler.handle("Ek task add karo Revise Python")
         self.assertEqual(task.action, "add_task")
-        self.assertEqual(task.task, "revise python")
+        self.assertEqual(task.task, "Revise Python")
 
     def test_audio_manager_enforces_size(self):
         audio = AudioManager()
@@ -43,16 +27,38 @@ class VoiceTests(unittest.TestCase):
             audio.append(b"x" * (10 * 1024 * 1024))
 
     def test_websocket_command_events(self):
-        socket = FakeSocket({"type": "command", "command": "help", "tasks": []})
-        asyncio.run(events(socket))
-        event_types = [event["type"] for event in socket.sent]
-        self.assertEqual(event_types[:4], ["connected", "voice_status", "command_ack", "response"])
-        self.assertIn("metrics", event_types)
+        async def check():
+            async with socket({"model": "qwen3:4b", "ready": False}) as ws:
+                await ws.until("metrics")
+                ws.send(type="command", command="help", tasks=[])
+                await ws.until("response")
+                kinds = [event["type"] for event in ws.seen]
+                self.assertEqual(kinds[:2], ["connected", "voice_status"])
+                self.assertLess(kinds.index("command_ack"), kinds.index("response"))
+                self.assertIn("metrics", kinds)
+        asyncio.run(check())
 
     def test_wake_word_is_explicitly_not_claimed(self):
         status = voice_service.status()
         self.assertFalse(status["wake_word_available"])
         self.assertTrue(status["wake_word_reason"])
+
+    def test_speech_scrubbing_and_stop(self):
+        async def check():
+            tts = AsyncMock(available=False)
+            send = AsyncMock()
+            speech = SpeechQueue(tts, VoiceOptions(enabled=True), send)
+            speech.feed("**Hello** Ahsan.")
+            speech.feed("~~~python\n")
+            speech.feed("print('long code')\n")
+            speech.feed("~~~\n")
+            await asyncio.sleep(.01)
+            await speech.stop()
+            speech.feed("More speech.")
+            self.assertEqual(send.await_count, 2)
+            send.assert_awaited_with("speech_text", text="Hello Ahsan.")
+            self.assertEqual(plain("### **See** [docs](http://example.org)"), "See docs")
+        asyncio.run(check())
 
 
 if __name__ == "__main__":

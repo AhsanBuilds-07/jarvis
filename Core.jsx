@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 
 // The two shells share a surface. One draws light ribbons, the other samples the surface as particles.
 const vertex = `
-uniform float t,energy;
+uniform float t,energy,stream,level;
+uniform vec3 base,tint;
 varying vec3 point;
 varying vec2 coord;
 void main(){
@@ -10,16 +11,21 @@ void main(){
  vec3 p=position;
  float wave=sin(p.x*4.+p.y*3.+t)*cos(p.z*4.-t*.7);
  float ripple=sin(p.z*6.+p.x*2.-t)*cos(p.y*5.+t);
- p.y+=.115*wave+.075*ripple;
+ p.y+=.115*wave+.075*ripple+level*.1*sin(p.x*12.+t*6.);
+ #ifdef DUST
+ float arc=pow(.5+.5*cos(uv.y*48.+t*4.+p.x*2.),6.);
+ p*=1.+stream*arc*.24;
+ #endif
  p*=1.+.09*wave+.055*ripple+.08*energy;
  point=(modelMatrix*vec4(p,1.)).xyz;
  gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
- gl_PointSize=1.6+.7*point.z;
+ gl_PointSize=1.6+.7*point.z+stream*1.2;
 }`;
 const fragment = `
 varying vec3 point;
 varying vec2 coord;
-uniform float t,energy;
+uniform float t,energy,stream,level;
+uniform vec3 base,tint;
 void main(){
  vec3 p=normalize(point);
  float front=smoothstep(-.45,.85,p.z);
@@ -29,18 +35,33 @@ void main(){
  float flow=pow(band,4.);
  float filament=pow(.5+.5*cos(y*410.),9.);
  float light=.045+.47*edge+.24*flow+filament*(.19+.78*flow);
- vec3 col=mix(vec3(.25,.12,1.),vec3(.03,.94,1.),smoothstep(-.75,.5,p.y-p.x*.48+.28*band));
+ vec3 col=mix(base,tint,smoothstep(-.75,.5,p.y-p.x*.48+.28*band));
  #ifdef DUST
- gl_FragColor=vec4(col+.25,.18+.56*front);
+ gl_FragColor=vec4(col+.23,.17+.55*front+stream*flow*.4);
  #else
  gl_FragColor=vec4(col+vec3(.32,.25,.1)*flow,light*(.4+.8*front+energy*.4));
  #endif
 }`;
 
+// Target colour, highlight, rotation speed, ring tilt and luminous streams.
+const modes = {
+  idle:          [0x324fff, 0x39f6ff, .64, 0, 0],
+  listening:     [0x138fff, 0x73ffff, 1.1, .12, 0],
+  understanding: [0x546fff, 0x8bfcff, 1.5, .6, .2],
+  thinking:      [0x4824fb, 0xcc72ff, 1.7, .3, .35],
+  generating:    [0x5365ff, 0x5afffe, 1.5, .13, 1],
+  speaking:      [0x0299ae, 0x59ffcf, 1.2, .1, .15],
+  error:         [0xc12456, 0xff866d, .68, .08, 0],
+};
+
 export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 0 }) {
   const host = useRef(),
     control = useRef({}),
     [fallback, fail] = useState(false);
+  useEffect(() => {
+    control.current.mode = modes[voiceState] || modes.idle;
+    control.current.level = audioLevel;
+  }, [voiceState, audioLevel]);
   useEffect(() => {
     control.current.stopped = paused;
     control.current.pause?.(paused);
@@ -76,12 +97,17 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
         camera.position.z = 6;
         const group = new T.Group();
         scene.add(group);
-        const uniforms = { t: { value: 0 }, energy: { value: 0 } };
+        const uniforms = {
+          t: { value: 0 }, energy: { value: 0 }, level: { value: 0 }, stream: { value: 0 },
+          base: { value: new T.Color(modes.idle[0]) }, tint: { value: new T.Color(modes.idle[1]) },
+        };
+        const target = new T.Color();
+        let speed = .64, tilt = 0;
         for (const dust of [false, true]) {
           const geo = new T.SphereGeometry(
             1,
-            dust ? 215 : 144,
-            dust ? 116 : 100,
+            dust ? 168 : 112,
+            dust ? 92 : 84,
           );
           if (dust) geo.setIndex(null);
           const material = new T.ShaderMaterial({
@@ -138,10 +164,10 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
             t * 0.23 + x,
             -0.32 + 0.22 * Math.sin(t * 0.42),
           );
-          rings.forEach(
-            (ring, i) =>
-              (ring.rotation.z = i * 2.65 + t * (i === 1 ? -0.54 : 0.43)),
-          );
+          rings.forEach((ring, i) => {
+            ring.rotation.x = [1.23, 1.32, .36][i] + tilt * Math.sin(t * 2 + i);
+            ring.rotation.z = i * 2.65 + t * (i === 1 ? -.54 : .43);
+          });
           renderer.render(scene, camera);
         }
         function frame(now) {
@@ -150,7 +176,16 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
           if (now - last < 32) return;
           const dt = Math.min(0.06, (now - last) / 1000);
           last = now;
-          uniforms.t.value += dt * 0.86;
+          if (!el.clientWidth) return;
+          const [base, tint, velocity, ringTilt, stream] = control.current.mode || modes.idle;
+          const step = dt * 5;
+          speed += step * (velocity - speed);
+          tilt += step * (ringTilt - tilt);
+          uniforms.level.value += step * ((control.current.level || 0) - uniforms.level.value);
+          uniforms.base.value.lerp(target.set(base), step);
+          uniforms.tint.value.lerp(target.set(tint), step);
+          uniforms.stream.value += step * (stream - uniforms.stream.value);
+          uniforms.t.value += dt * speed;
           uniforms.energy.value = Math.max(
             0,
             uniforms.energy.value - dt * 1.45,
@@ -209,13 +244,13 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
   }, []);
   return (
     <div
-      className={"core voice-" + voiceState + (fallback ? " fallback" : "")}
+      className={"core voice-" + voiceState + (paused ? " paused" : "") + (fallback ? " fallback" : "")}
       ref={host}
       aria-hidden="true"
     >
       <div className="ticks" />
-      <div className="voice-waves" style={{ "--audio-level": audioLevel }} />
-      <div className="voice-bars" style={{ "--audio-level": audioLevel }} />
+      <div className="voice-waves" style={{ "--audio-level": (paused ? 0 : audioLevel) }} />
+      <div className="voice-bars" style={{ "--audio-level": (paused ? 0 : audioLevel) }} />
     </div>
   );
 }

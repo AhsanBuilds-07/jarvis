@@ -20,3 +20,9 @@ This is Ahsan's Linux desktop assistant. Keep React and Python development appro
 7. Persistent memory and document search.
 
 Target an i5-1240P laptop with 16 GB RAM and integrated graphics. Keep the server on loopback. Avoid microphone or camera capture until explicitly enabled.
+
+## Phase 5 progress
+
+- Local Ollama, per-socket memory, streaming chat, voice playback, settings and lifecycle scripts are implemented. Keep model and speech processing on loopback and validate the selected local tag. Some qwen3:4b releases require thinking. The documented switchable 4B quantization handles direct replies when installed.
+- Run the automated, browser and real-model checks separately as described in README.md. The browser tests use synthetic input without opening a physical microphone.
+- Phase 6 desktop actions and Phase 7 persistent memory remain out of scope.

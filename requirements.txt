@@ -6,3 +6,8 @@ av>=11,<14
 piper-tts>=1.2.0,<2
 # Optional: openwakeword also needs a compatible tflite-runtime wheel on Linux.
 # Install it separately when your Python/platform provides that wheel.
+httpx>=0.27,<1
+python-dotenv>=1,<2
+pydantic>=2.7,<3
+# Uvicorn 0.34 uses the legacy websockets API.
+websockets>=13,<18
