@@ -227,6 +227,10 @@ i {
   background: #55ffe0;
   box-shadow: 0 0 12px #29ffe0;
 }
+i.offline {
+  background: #ffad68;
+  box-shadow: 0 0 12px #ff8a4a;
+}
 .core {
   width: min(100%, 52vh, 620px);
   aspect-ratio: 1;

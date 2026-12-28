@@ -28,6 +28,7 @@ import "@fontsource/ibm-plex-mono/latin-400.css";
 function App() {
   const [now, time] = useState(new Date()),
     [stats, update] = useState(null);
+  const [connection, setConnection] = useState("connecting");
   const [tasks, setTasks] = useState(() =>
     JSON.parse(localStorage.getItem("jarvis.tasks") || "[]"),
   );
@@ -47,22 +48,36 @@ function App() {
   }, []);
   useEffect(() => {
     let alive = true;
-    async function poll() {
-      try {
-        const r = await fetch("/metrics");
-        const data = await r.json();
-        if (alive) update(data);
-      } catch {
-        if (alive) update(null);
-      }
-    }
-    poll();
-    let a = setInterval(() => time(new Date()), 1000),
-      b = setInterval(poll, 4000);
+    let socket;
+    let retry;
+    const connect = () => {
+      if (!alive) return;
+      setConnection("connecting");
+      const protocol = location.protocol === "https:" ? "wss" : "ws";
+      socket = new WebSocket(`${protocol}://${location.host}/ws`);
+      window.jarvisSocket = socket;
+      socket.onopen = () => setConnection("online");
+      socket.onmessage = ({ data }) => {
+        const event = JSON.parse(data);
+        if (event.type === "metrics") update(event.data);
+        if (event.type === "connected") setConnection("online");
+      };
+      socket.onerror = () => setConnection("offline");
+      socket.onclose = () => {
+        if (alive) {
+          setConnection("offline");
+          retry = setTimeout(connect, 2500);
+        }
+      };
+    };
+    connect();
+    const clockTimer = setInterval(() => time(new Date()), 1000);
     return () => {
       alive = false;
-      clearInterval(a);
-      clearInterval(b);
+      clearInterval(clockTimer);
+      clearTimeout(retry);
+      socket?.close();
+      delete window.jarvisSocket;
     };
   }, []);
   useEffect(
@@ -100,6 +115,9 @@ function App() {
     trigger((p) => p + 1);
     say(answer);
     set("");
+    if (connection === "online") {
+      window.jarvisSocket?.send(JSON.stringify({ type: "command", command: cmd }));
+    }
     if (voice) {
       speechSynthesis.cancel();
       if (answer) speechSynthesis.speak(new SpeechSynthesisUtterance(answer));
@@ -189,7 +207,8 @@ function App() {
         </section>
         <article>
           <div className="tag">
-            <i /> LOCAL MODE
+            <i className={connection === "online" ? "online" : "offline"} />
+            {connection === "online" ? "LIVE LINK" : "LOCAL MODE"}
           </div>
           <Core paused={paused} pulse={pulse} />
           <h1>
