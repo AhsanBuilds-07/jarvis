@@ -51,7 +51,7 @@ def backend():
         before = sample(pid)
         start = time.monotonic()
         request_id = 0
-        for command in ["time", "What is my current RAM usage?"]:
+        for command in ["time", "What is my current RAM usage?"] + (["battery status"] if "--desktop" in sys.argv else []):
             times = []
             for _ in range(40):
                 request_id += 1

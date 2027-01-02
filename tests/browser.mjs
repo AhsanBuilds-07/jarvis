@@ -59,6 +59,31 @@ try {
   await page.waitForSelector(".tag .online");
   await checkWidth();
   await page.screenshot({ path: "/tmp/jarvis-home.png" });
+  await click("Laptop controls");
+  await page.waitForSelector(".automation .level");
+  assert.equal(await page.locator(".automation input[type=range]").count(), 2);
+  await page.screenshot({ path: "/tmp/jarvis-controls.png" });
+  await page.getByRole("button", { name: "Eco · 15" }).click();
+  await page.waitForSelector('.core[data-quality="Eco"]');
+  await page.waitForSelector(".tag .online");
+  assert.match(await page.locator(".tag").innerText(), /1.7b/i);
+  await page.getByRole("button", { name: "Balanced · 30" }).click();
+  await page.getByRole("button", { name: "Study", exact:true }).click();
+  await page.getByText(/Start study mode · /).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByText(/Cancelled. No steps/).waitFor();
+  await type("Restart my laptop");
+  await page.getByText("Restart this laptop").waitFor();
+  assert.equal(await page.locator(".review button:focus").textContent(), "Cancel");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByTitle("Run command").waitFor();
+  await type("Battery status");
+  await page.locator(".assistant").last().getByText(/battery/i).waitFor();
+  await click("Laptop controls");
+  await page.getByText("Report → battery").waitFor();
+  await click("Close controls");
+  await click("Clear chat");
+  await page.locator(".conversation").waitFor({state:"detached"});
   await click("Assistant settings");
   const quality = page.getByLabel("Animation quality");
   await quality.selectOption("Eco");
@@ -142,6 +167,9 @@ try {
   for (const width of [320, 390, 768, 1024]) {
     await page.setViewportSize({ width, height: 812 });
     await checkWidth();
+    await click("Laptop controls");
+    assert.ok(await page.locator(".automation").evaluate(el => el.scrollWidth <= el.clientWidth));
+    await click("Close controls");
     await click("Assistant settings");
     assert.ok(await page.locator(".voice-settings").evaluate(el => el.scrollWidth <= el.clientWidth));
     await click("Close settings");
@@ -174,7 +202,7 @@ try {
     assert.equal(await page.evaluate(() => window.captures), 2);
   }
   assert.deepEqual(failures, []);
-  console.log("Browser dashboard, tasks, settings, cancel, simulated Markdown, copy, responsive layout and reconnect OK.");
+  console.log("Browser dashboard, controls, Eco, approval cancellation, tasks, settings, cancel, simulated Markdown, copy, responsive layout and reconnect OK.");
 } finally {
   await browser.close();
 }

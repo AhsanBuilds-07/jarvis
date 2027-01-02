@@ -1,5 +1,8 @@
 """Per-WebSocket state. Receiving, metrics and generation progress independently."""
 import asyncio
+from backend.automation.common import Unavailable
+from backend.automation.engine import Engine
+from backend.automation.controls import capabilities, sliders
 from time import perf_counter
 from typing import Literal
 
@@ -31,7 +34,9 @@ class Task(Checked):
 class Request(Checked):
     type: Literal["command", "audio_start", "audio_end", "speaking_stopped", "wake_word_status",
                   "ai_cancel", "new_chat", "clear_chat", "regenerate", "ai_status",
-                  "visibility", "quality", "ai_unload"]
+                  "confirm_action", "visibility", "controls_status", "quality", "ai_unload"]
+    token: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,64}$")
+    approve: bool | None = None
     hidden: bool = False
     eco: bool = False
     id: int = Field(default=0, ge=0, le=2**53)
@@ -53,7 +58,9 @@ class Session:
         self.last_id = 0
         self.expiry = None
         self.unloading = None
+        self.engine = Engine(self.reply, self.unload)
         self.redraw = asyncio.Event()
+        self.controls = None
         self.active = None
         self.speech = None
         self.capture = None
@@ -69,7 +76,7 @@ class Session:
 
     async def unload(self, options=None):
         if brain.busy.locked():
-            raise AIError("Wait until the active generation finishes.")
+            raise Unavailable("Wait until the active generation finishes.")
         async with brain.busy:
             options = options or self.options
             state = await ollama_client.status(options.model)
@@ -81,10 +88,13 @@ class Session:
     async def request_unload(self, options):
         try:
             message = await self.unload(options)
-        except AIError as exc:
+        except (AIError, Unavailable) as exc:
             message = str(exc)
         await self.send("ai_unload_result", message=message)
         self.refresh.set()
+
+    async def panel(self):
+        await self.send("controls", data=await asyncio.to_thread(sliders))
 
     async def monitor(self):
         while True:
@@ -120,6 +130,7 @@ class Session:
 
     async def cancel(self):
         self.capture = None
+        self.engine.stop.set()
         if self.active:
             self.active.cancel()
             await asyncio.gather(self.active, return_exceptions=True)
@@ -147,6 +158,14 @@ class Session:
                 if not self.history.turns:
                     raise AIError("No completed AI response to regenerate in this chat.")
                 text = self.history.turns[-1].question
+            # A retry is strictly a model request. No assistant output is parsed.
+            if not retry:
+                answer = await self.engine.perform(text, req.tasks)
+                if answer is not None:
+                    await self.reply("response", text=answer, action=None)
+                    if self.speech:
+                        self.speech.feed(answer)
+                    return
             intent = route(text)
             if intent.command in {"stop_speaking", "cancel"}:
                 await self.silence()
@@ -178,7 +197,13 @@ class Session:
         except (AIError, TimeoutError) as exc:
             await self.silence()
             await self.reply("ai_error", message=str(exc) if isinstance(exc, AIError) else "Generation timed out.")
-        except (WebSocketDisconnect, OSError):
+        except (Unavailable, OSError) as exc:
+            message = str(exc) if isinstance(exc, Unavailable) else "Check access to the approved folder or utility."
+            await self.reply("action_result", label="Request", ok=False, detail=message)
+            await self.reply("response", text=message, action=None)
+            if self.speech:
+                self.speech.feed(message)
+        except WebSocketDisconnect:
             return
         except Exception:
             await self.silence()
@@ -189,6 +214,10 @@ class Session:
 
     async def dispatch(self, req):
         kind = req.type
+        if kind == "confirm_action":
+            if req.model_fields_set == {"type", "token", "approve"}:
+                self.engine.approval.decide(req.token, req.approve)
+            return
         if kind == "visibility":
             if self.hidden != req.hidden:
                 self.hidden = req.hidden
@@ -200,6 +229,10 @@ class Session:
             self.eco = req.eco
             self.redraw.set()
             kind = "ai_status"
+        if kind == "controls_status":
+            if not self.controls or self.controls.done():
+                self.controls = asyncio.create_task(self.panel())
+            return
         if kind == "wake_word_status":
             await self.send("voice_status", data=self.voice.status())
             return
@@ -212,6 +245,8 @@ class Session:
                 self.unloading = asyncio.create_task(self.request_unload(self.options))
             return
         control = route(req.command).command if kind == "command" else ""
+        if kind == "command" and req.command.lower().strip(" .!") in {"cancel", "cancel operation", "cancel power action", "cancel pending power action"}:
+            control = "cancel"
         if kind == "speaking_stopped" or control == "stop_speaking":
             await self.silence()
             await self.reply("speaking_stopped")
@@ -260,7 +295,7 @@ class Session:
         self.active = asyncio.create_task(self.respond(req, audio))
 
     async def run(self):
-        await self.send("connected", message="Live link online", eco=self.eco)
+        await self.send("connected", message="Live link online", capabilities=capabilities(), eco=self.eco)
         await self.send("voice_status", data=self.voice.status())
         workers = [asyncio.create_task(self.monitor()), asyncio.create_task(self.check_ai())]
         try:
@@ -283,6 +318,8 @@ class Session:
                     self.capture = None
                     await self.send("request_error", message="Invalid request. Check settings, text length or audio size.")
         finally:
+            if self.controls:
+                workers.append(self.controls)
             if self.unloading:
                 workers.append(self.unloading)
             for worker in workers:
@@ -290,4 +327,5 @@ class Session:
             await self.cancel()
             if self.expiry:
                 self.expiry.cancel()
+            await self.engine.finish_mode(notify=False)
             await asyncio.gather(*workers, return_exceptions=True)

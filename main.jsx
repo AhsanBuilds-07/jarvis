@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Pause,
+  Zap,
   Play,
   CircleHelp,
   ClipboardCheck,
@@ -28,12 +29,13 @@ import "@fontsource/space-grotesk/latin-400.css";
 import "@fontsource/space-grotesk/latin-500.css";
 import "@fontsource/space-grotesk/latin-600.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
+import { AutomationPanel, ConfirmationDialog, ModeBadge } from "./AutomationPanel";
 import Settings from "./Settings";
 import useJarvis from "./useJarvis";
 const Chat = React.lazy(() => import("./Chat"));
 
 const labels = {
-  permission: "Waiting for microphone permission…", listening: "Listening…",
+  review: "Waiting for approval…", permission: "Waiting for microphone permission…", listening: "Listening…",
   understanding: "Understanding…", thinking: "Thinking…", generating: "Generating…", speaking: "Speaking…",
 };
 function Clock() {
@@ -73,6 +75,8 @@ function Clock() {
 function App() {
   const jarvis = useJarvis();
   const { stats, tasks, save, online, ai, phase, busy, voice, speaking, level, messages, run, error } = jarvis;
+  const [panel, showPanel] = useState(false);
+  const focus = jarvis.mode?.mode === "focus";
   const [value, set] = useState("");
   const [settings, showSettings] = useState(false);
   const [expanded, expand] = useState(false);
@@ -116,6 +120,9 @@ function App() {
         </strong>
         <Clock />
         <div className="top">
+          <button className="open-controls" title="Laptop controls" disabled={!online} onClick={() => showPanel(true)}>
+            <Zap /><span>{jarvis.quality === "Eco" ? "Eco" : "Controls"}</span>
+          </button>
           <button
             title={paused ? "Resume animation" : "Pause animation"}
             onClick={() => pause(!paused)}
@@ -130,7 +137,8 @@ function App() {
           <span className="avatar">A</span>
         </div>
       </header>
-      <main className={expanded ? "hidden" : chat ? "chatting" : ""}>
+      {jarvis.mode && <ModeBadge mode={jarvis.mode} open={() => showPanel(true)} />}
+      <main className={(expanded ? "hidden" : chat ? "chatting" : "") + (focus ? " focus" : "")}>
         <section className="metrics">
           <small>
             <Activity /> System usage
@@ -164,8 +172,8 @@ function App() {
             Local AI · {jarvis.status}
             {jarvis.model && <span>{jarvis.model}</span>}
           </button>
-          <Core quality={["thinking","generating"].includes(phase) ? "Eco" : jarvis.quality}
-            paused={paused || expanded || settings} pulse={jarvis.pulse} voiceState={state} audioLevel={level} />
+          <Core quality={focus || ["thinking","generating"].includes(phase) ? "Eco" : jarvis.quality}
+            paused={paused || expanded || panel || settings || !!jarvis.approval} pulse={jarvis.pulse} voiceState={state} audioLevel={level} />
           {!chat && <>
             <h1>Good {h < 12 ? "morning" : h < 17 ? "afternoon" : "evening"}, <em>Ahsan.</em></h1>
             <p>{ai && !ai.ready ? ai.message : "How can I help you today?"}</p>
@@ -267,6 +275,8 @@ function App() {
             </button>)}
         </nav>}
       </aside>
+      {jarvis.approval && <ConfirmationDialog request={jarvis.approval} decide={jarvis.decide} />}
+      {panel && !jarvis.approval && <AutomationPanel jarvis={jarvis} close={() => showPanel(false)} />}
       {settings && <Settings jarvis={jarvis} close={() => showSettings(false)} />}
     </>
   );

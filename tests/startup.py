@@ -37,7 +37,7 @@ def main():
             try:
                 health = httpx.get("http://127.0.0.1:8765/health", trust_env=False).json()
                 assert health["pid"] == server.pid
-                assert health["phase"] == "5"
+                assert health["phase"] == "6"
                 ai = httpx.get("http://127.0.0.1:8765/ai/status", trust_env=False).json()
                 assert ai["model"] == "qwen3:1.7b"
                 break

@@ -1,0 +1,18 @@
+{
+  "VS Code": [["code", "code-insiders"], ["vs code", "visual studio code", "vscode", "कोड"]],
+  "Chrome": [["google-chrome", "google-chrome-stable"], ["google chrome", "क्रोम"]],
+  "Chromium": [["chromium", "chromium-browser"], []],
+  "Firefox": [["firefox"], ["mozilla firefox", "फायरफॉक्स"]],
+  "Terminal": [["gnome-terminal", "kgx", "konsole", "x-terminal-emulator", "xfce4-terminal"], ["console", "टर्मिनल"]],
+  "File Manager": [["nautilus", "dolphin", "thunar", "nemo"], ["files", "file explorer", "फाइल मैनेजर"]],
+  "Calculator": [["gnome-calculator", "kcalc", "galculator"], ["calc", "कैलकुलेटर"]],
+  "Text Editor": [["gnome-text-editor", "gedit", "kate", "mousepad"], ["notes", "editor", "notepad"]],
+  "LibreOffice": [["libreoffice"], ["libre office", "office"]],
+  "Spotify": [["spotify"], []],
+  "VLC": [["vlc"], ["vlc media player"]],
+  "Postman": [["postman"], []],
+  "pgAdmin": [["pgadmin4", "pgadmin"], ["pg admin", "pgadmin 4"]],
+  "StarUML": [["staruml"], ["star uml"]],
+  "Cursor": [["cursor"], []],
+  "System Monitor": [["gnome-system-monitor", "plasma-systemmonitor"], ["task manager"]]
+}

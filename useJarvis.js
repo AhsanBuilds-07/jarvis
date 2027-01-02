@@ -27,6 +27,11 @@ export default function useJarvis() {
   const [pulse, trigger] = useState(0);
   const [quality, setQuality] = useState("Balanced");
   const selected = useRef();
+  const [capabilities, setCapabilities] = useState({});
+  const [controls, setControls] = useState(null);
+  const [approval, setApproval] = useState(null);
+  const [actions, setActions] = useState([]);
+  const [mode, setMode] = useState(null);
   const socket = useRef();
   const current = useRef(0);
   const pending = useRef(false);
@@ -61,6 +66,7 @@ export default function useJarvis() {
     setVoice(next);
   }
   function finish() {
+    setApproval(null);
     previousReply.current = null;
     pending.current = false;
     setPhase("idle");
@@ -88,15 +94,34 @@ export default function useJarvis() {
     selected.current = value;
     setQuality(value);
   }
+  function decide(approve) {
+    if (approval) send({ type: "confirm_action", token: approval.token, approve });
+    setApproval(null);
+  }
+  function requestControls() {
+    setControls(null);
+    send({ type: "controls_status" });
+  }
+  function remember(event) {
+    setActions(items => [event, ...items.slice(0, 9)]);
+  }
   function handle(event) {
     const { type, data, text } = event;
     if (type === "connected") {
+      setCapabilities(event.capabilities);
       selected.current ||= event.eco ? "Eco" : "Balanced";
       setQuality(selected.current);
       if ((selected.current === "Eco") !== event.eco || preferences.current.options)
         send({ type: "quality", eco: selected.current === "Eco", options: preferences.current.options || undefined });
       return;
     }
+    if (type === "controls") return setControls(data);
+    if (type === "mode_state") {
+      setMode(event.mode ? event : null);
+      if (event.message) remember({ label: "Timer", detail: event.message, ok: true });
+      return;
+    }
+    if (type === "action_result") return remember(event);
     if (type === "ai_unload_result") return setModelNotice(event.message);
     if (type === "metrics") return setStats(data);
     if (type === "voice_status") return setWake(data.wake_word_reason);
@@ -111,12 +136,17 @@ export default function useJarvis() {
     }
     if (type === "chat_cleared") {
       setMessages([]);
+      setActions([]);
       setError("");
       finish();
       return;
     }
     if (event.id != null && event.id !== current.current) return;
     switch (type) {
+      case "confirmation_required":
+        setApproval({ ...event, deadline: Date.now() + event.seconds * 1000 });
+        setPhase("review");
+        break;
       case "transcription":
         add({ role: "user", text });
         break;
@@ -188,6 +218,9 @@ export default function useJarvis() {
         audio.stop();
         audio.end(true);
         setOnline(false);
+        setMode(null);
+        setControls(null);
+        setActions([]);
         setModelNotice("");
         setStats(null);
         setAI(null);
@@ -228,7 +261,7 @@ export default function useJarvis() {
     const control = command.toLowerCase().replace(/^(?:hey )?jarvis[ ,]+/, "")
       .replace(/^(?:please |can you |could you |would you )+/, "").replace(/[.!?।]+$/, "");
     if (/^(stop speaking|stop talking|mute|chup ho jao|be quiet|(?:bolna )?band karo|चुप हो जाओ)$/.test(control)) return silence();
-    if (/^(stop|stop generating|cancel generation|stop generation|cancel|रुको)$/.test(control)) return cancel();
+    if (/^(stop|stop generating|cancel generation|stop generation|cancel(?: operation| (?:pending )?power action)?|रुको)$/.test(control)) return cancel();
     if (/^(clear|clear chat|new chat)$/.test(control)) return reset(control === "new chat" ? "new_chat" : "clear_chat");
     if (pending.current) return;
     pending.current = true;
@@ -280,7 +313,7 @@ export default function useJarvis() {
     !ai.running ? "Offline" : !ai.ready ? "Model unavailable" :
     phase === "thinking" ? (loaded ? "Thinking" : "Loading") :
     phase === "generating" ? "Generating" : "Online";
-  return { quality, changeQuality, model, status, loaded, unload, modelNotice,
+  return { capabilities, controls, requestControls, approval, decide, actions, mode, quality, changeQuality, model, status, loaded, unload, modelNotice,
     stats, online, ai, options, configure, voice, changeVoice, wake, messages, tasks,
     save, phase, busy: phase !== "idle", speaking, error, level, pulse, silence, cancel, reset, run,
     end: () => audio.end(), refresh: () => send({ type: "ai_status", options: options || undefined }) };

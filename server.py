@@ -85,6 +85,10 @@ def prepare():
     import dotenv
     from backend.ai.ai_config import Preferences, VoiceOptions
 
+    from backend.automation.controls import capabilities
+    from backend.config.settings import settings
+    caps = capabilities()
+    print(f"{caps['distro']} · {caps['desktop']} / {caps['session']} · {len(caps['apps'])} apps · {caps['audio'] or 'no audio utility'} · {'Eco' if settings.eco else 'Balanced'}")
     Preferences()
     VoiceOptions()
     for package in ("faster_whisper", "piper", "av"):

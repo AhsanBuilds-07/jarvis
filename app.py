@@ -29,7 +29,7 @@ async def lifespan(app):
             voice_service.release()
 
 
-app = FastAPI(title="JARVIS local backend", version="5.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="JARVIS local backend", version="6.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
@@ -51,7 +51,7 @@ async def local_page(request, call_next):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "jarvis-backend", "phase": "5", "pid": os.getpid()}
+    return {"status": "ok", "service": "jarvis-backend", "phase": "6", "pid": os.getpid()}
 
 
 @app.get("/metrics")

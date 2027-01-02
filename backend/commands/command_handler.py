@@ -45,5 +45,5 @@ class CommandHandler:
         if cmd == "empty":
             return CommandResult("I did not hear a command.")
         if cmd == "help":
-            return CommandResult("Try time, date, system status, tasks, add task, stop speaking, or ask me to explain a concept.")
+            return CommandResult("Try time, tasks, add task, battery status, open Firefox, volume kitna hai, start focus mode, or ask me to explain a concept. See Laptop controls for shortcuts.")
         return CommandResult("I can't perform or verify that action. I can check time, date, CPU, RAM, storage and your task list.")
