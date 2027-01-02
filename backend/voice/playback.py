@@ -51,7 +51,7 @@ class SpeechQueue:
             data = None
             if self.tts.available and hindi == hindi_voice:
                 try:
-                    data = await asyncio.to_thread(self.tts.synthesize, text, self.options.rate, self.options.volume)
+                    data = await self.tts.synthesize(text, self.options.rate, self.options.volume)
                 except Exception:
                     # Native synthesis can fail. No logging of private utterances.
                     pass

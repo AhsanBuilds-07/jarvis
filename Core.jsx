@@ -54,14 +54,23 @@ const modes = {
   error:         [0xc12456, 0xff866d, .68, .08, 0],
 };
 
-export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 0 }) {
+// FPS, drawing buffer cap, DPR, visible particle count.
+const profiles = {
+  Eco: [15, 330, 1, 3800], Balanced: [30, 640, 1.25, 9600], High: [60, 900, 1.6, 15600],
+};
+const angles = [1.23, 1.32, .36];
+
+function Core({ paused, pulse, quality, voiceState = "idle", audioLevel }) {
   const host = useRef(),
     control = useRef({}),
     [fallback, fail] = useState(false);
   useEffect(() => {
     control.current.mode = modes[voiceState] || modes.idle;
-    control.current.level = audioLevel;
-  }, [voiceState, audioLevel]);
+  }, [voiceState]);
+  useEffect(() => {
+    control.current.quality = quality;
+    control.current.configure?.();
+  }, [quality]);
   useEffect(() => {
     control.current.stopped = paused;
     control.current.pause?.(paused);
@@ -79,7 +88,8 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
         const canvas = document.createElement("canvas");
         const context = canvas.getContext("webgl2", {
           alpha: true,
-          antialias: true,
+          antialias: false,
+          powerPreference: "low-power",
         });
         if (!context) {
           fail(true);
@@ -89,8 +99,13 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
           canvas,
           context,
           alpha: true,
-          antialias: true,
+          antialias: false,
+          powerPreference: "low-power",
         });
+        const debug = context.getExtension("WEBGL_debug_renderer_info");
+        const software = debug && /swiftshader|llvmpipe|software/i.test(context.getParameter(debug.UNMASKED_RENDERER_WEBGL));
+        // CPU rasterizers share cores with Ollama. Keep the same scene at lower cost.
+        canvas.dataset.software = String(!!software);
         el.append(canvas);
         const scene = new T.Scene(),
           camera = new T.OrthographicCamera(-1.83, 1.83, 1.83, -1.83, 0.1, 20);
@@ -106,10 +121,17 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
         for (const dust of [false, true]) {
           const geo = new T.SphereGeometry(
             1,
-            dust ? 168 : 112,
-            dust ? 92 : 84,
+            dust ? 168 : software ? 44 : 72,
+            dust ? 92 : software ? 32 : 52,
           );
-          if (dust) geo.setIndex(null);
+          if (dust) {
+            // A coprime stride keeps every prefix spread across both hemispheres.
+            const count = geo.attributes.position.count;
+            const index = new Uint16Array(count);
+            for (let i = 0; i < count; i++) index[i] = i * 7919 % count;
+            geo.setIndex(new T.BufferAttribute(index, 1));
+          }
+          geo.deleteAttribute("normal");
           const material = new T.ShaderMaterial({
             uniforms,
             defines: dust ? { DUST: 1 } : {},
@@ -120,6 +142,7 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
             depthWrite: false,
             blending: T.AdditiveBlending,
           });
+          material.forceSinglePass = true;
           group.add(
             dust ? new T.Points(geo, material) : new T.Mesh(geo, material),
           );
@@ -152,6 +175,7 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
           orbit.add(dot);
           rings.push(orbit);
         }
+        let interval = 1000 / 30, width = 0;
         let id,
           last = 0,
           x = 0,
@@ -164,24 +188,29 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
             t * 0.23 + x,
             -0.32 + 0.22 * Math.sin(t * 0.42),
           );
-          rings.forEach((ring, i) => {
-            ring.rotation.x = [1.23, 1.32, .36][i] + tilt * Math.sin(t * 2 + i);
+          for (let i = 0; i < rings.length; i++) {
+            const ring = rings[i];
+            ring.rotation.x = angles[i] + tilt * Math.sin(t * 2 + i);
             ring.rotation.z = i * 2.65 + t * (i === 1 ? -.54 : .43);
-          });
+          }
           renderer.render(scene, camera);
         }
         function frame(now) {
           if (stopped || document.hidden || disposed) return;
           id = requestAnimationFrame(frame);
-          if (now - last < 32) return;
-          const dt = Math.min(0.06, (now - last) / 1000);
+          if (!width || now - last < interval - 1) return;
+          const dt = Math.min(0.1, (now - last) / 1000);
           last = now;
-          if (!el.clientWidth) return;
           const [base, tint, velocity, ringTilt, stream] = control.current.mode || modes.idle;
           const step = dt * 5;
           speed += step * (velocity - speed);
           tilt += step * (ringTilt - tilt);
-          uniforms.level.value += step * ((control.current.level || 0) - uniforms.level.value);
+          const level = audioLevel.current;
+          if (control.current.level !== level) {
+            el.style.setProperty("--audio-level", level);
+            control.current.level = level;
+          }
+          uniforms.level.value += step * (level - uniforms.level.value);
           uniforms.base.value.lerp(target.set(base), step);
           uniforms.tint.value.lerp(target.set(tint), step);
           uniforms.stream.value += step * (stream - uniforms.stream.value);
@@ -203,15 +232,23 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
         control.current.flash = () => {
           if (!stopped) uniforms.energy.value = 1;
         };
-        const resize = new ResizeObserver(() => {
-          const size = el.clientWidth;
-          renderer.setSize(
-            Math.min(920, Math.round(size * Math.min(1.65, devicePixelRatio))),
-            Math.min(920, Math.round(size * Math.min(1.65, devicePixelRatio))),
-            false,
-          );
+        function configure() {
+          let profile = control.current.quality;
+          if (software && profile === "High") profile = "Balanced";
+          const [fps, cap, dpr, count] = profiles[profile] || profiles.Balanced;
+          const eco = profile === "Eco";
+          interval = 1000 / (software ? (eco ? 6 : 12) : fps);
+          group.children[1].geometry.setDrawRange(0, software ? Math.floor(count * .5) : count);
+          rings[2].visible = !eco;
+          canvas.dataset.quality = profile;
+          width = el.clientWidth;
+          if (!width || document.hidden) return;
+          const size = Math.min(software ? (eco ? 176 : 256) : cap, Math.round(width * Math.min(dpr, devicePixelRatio)));
+          if (canvas.width !== size) renderer.setSize(size, size, false);
           draw();
-        });
+        }
+        control.current.configure = configure;
+        const resize = new ResizeObserver(configure);
         resize.observe(el);
         function move(e) {
           const rect = el.getBoundingClientRect();
@@ -219,13 +256,17 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
           y = (e.clientY - rect.top) / rect.height - 0.5;
         }
         el.addEventListener("pointermove", move);
-        document.addEventListener("visibilitychange", resume);
+        function visibility() {
+          configure();
+          resume();
+        }
+        document.addEventListener("visibilitychange", visibility);
         resume();
         clean = () => {
           resize.disconnect();
           cancelAnimationFrame(id);
           el.removeEventListener("pointermove", move);
-          document.removeEventListener("visibilitychange", resume);
+          document.removeEventListener("visibilitychange", visibility);
           scene.traverse((o) => {
             o.geometry?.dispose();
             o.material?.dispose();
@@ -245,12 +286,15 @@ export default function Core({ paused, pulse, voiceState = "idle", audioLevel = 
   return (
     <div
       className={"core voice-" + voiceState + (paused ? " paused" : "") + (fallback ? " fallback" : "")}
+      data-quality={quality}
       ref={host}
       aria-hidden="true"
     >
       <div className="ticks" />
-      <div className="voice-waves" style={{ "--audio-level": (paused ? 0 : audioLevel) }} />
-      <div className="voice-bars" style={{ "--audio-level": (paused ? 0 : audioLevel) }} />
+      <div className="voice-waves" />
+      <div className="voice-bars" />
     </div>
   );
 }
+
+export default React.memo(Core);

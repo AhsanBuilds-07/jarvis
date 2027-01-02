@@ -5,6 +5,7 @@
   "scripts": {
     "build": "vite build",
     "start": "python3 server.py",
+    "test:render": "node tests/render.mjs",
     "test:browser": "node tests/browser.mjs"
   },
   "dependencies": {

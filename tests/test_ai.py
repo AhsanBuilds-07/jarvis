@@ -92,15 +92,15 @@ class AI(unittest.IsolatedAsyncioTestCase):
     async def test_stream_memory_regenerate_clear_disconnect(self):
         async with socket() as ws:
             for command in ["What is Python?", "What are its advantages?", "Give me an example."]:
-                ws.send(type="command", command=command)
+                ws.send(type="command", command=command, options={"context": 2048, "thinking": False})
                 event = await ws.until("ai_response_complete")
                 self.assertEqual(event["timing"]["tokens_per_second"], 8)
             self.assertNotIn("hidden_fixture_marker", str(ws.seen) + str(self.payloads))
             self.assertEqual(sum(e["type"] == "ai_response_chunk" for e in ws.seen), 6)
             self.assertFalse(self.payloads[0]["think"])
-            self.assertEqual(self.payloads[0]["options"]["num_ctx"], 4096)
+            self.assertEqual(self.payloads[0]["options"]["num_ctx"], 2048)
             self.assertEqual(len(self.payloads[-1]["messages"]), 6)
-            ws.send(type="regenerate")
+            ws.send(type="regenerate", options={"context": 2048, "thinking": False})
             await ws.until("ai_response_complete")
             self.assertEqual(self.payloads[-1]["messages"], self.payloads[-2]["messages"])
             for kind in ["clear_chat", "new_chat"]:
@@ -160,7 +160,7 @@ class AI(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await ws.until("response"))["task"], "Learn SQL")
                 ws.send(type="command", command="tasks", tasks=[{"name":"Learn SQL"}])
                 self.assertIn("Learn SQL", (await ws.until("response"))["text"])
-                ws.send(type="command", command="open terminal")
+                ws.send(type="command", command="run an arbitrary script")
                 self.assertIsNone((await ws.until("response"))["action"])
                 ws.send(type="command", command="hi", options={"model":"remote:cloud"})
                 await ws.until("request_error")
@@ -186,7 +186,7 @@ class AI(unittest.IsolatedAsyncioTestCase):
         state = dict(ready=True, model="qwen3:4b", required=True, thinking=False, direct_model="qwen3:4b-q4_K_M")
         async with socket(state) as ws:
             for enabled in (False, True):
-                ws.send(type="command", command="Hi", options={"thinking": enabled})
+                ws.send(type="command", command="Hi", options={"model": "qwen3:4b", "thinking": enabled})
                 await ws.until("ai_response_complete")
                 self.assertEqual(self.payloads[-1]["model"], "qwen3:4b" if enabled else state["direct_model"])
                 self.assertEqual(self.payloads[-1]["think"], enabled)

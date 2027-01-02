@@ -17,6 +17,16 @@ recordings/
 audio/
 *.wav
 *.webm
+*.ogg
+*.flac
+*.mp3
+*.m4a
+*.onnx
+*.gguf
+*.safetensors
+conversations/
+transcripts/
+*.jsonl
 .pytest_cache/
 test_audio/
 

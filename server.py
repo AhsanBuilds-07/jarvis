@@ -117,9 +117,10 @@ def frontend():
 
 async def check_model():
     from backend.ai import ollama_client
-    from backend.ai.ai_config import Preferences
-
-    model = Preferences().model
+    from backend.ai.ai_config import Preferences, effective
+    from backend.config.settings import settings
+    options = effective(Preferences(), settings.eco)
+    model = options.model
     state = await ollama_client.status(model)
     child = None
     if not state["running"] and state["installed"]:
@@ -131,14 +132,19 @@ async def check_model():
             state = await ollama_client.status(model)
             if state["running"] or child.poll() is not None:
                 break
-    active = state.get("direct_model", model) if not Preferences().thinking else model
-    print(f"{active} • {state['message']}", flush=True)
+    active = state.get("direct_model", model) if not options.thinking else model
+    mode = "Eco" if settings.eco else "Balanced"
+    print(f"{mode} • {active} • {state['message']} • {options.context} tokens • idle {options.keep_alive}s", flush=True)
     if not state["ready"]:
         print("Local commands and the dashboard remain available.", flush=True)
     return child
 
 
 def start():
+    if sys.argv[1:] == ["--eco"]:
+        os.environ["JARVIS_ECO"] = "1"
+    elif sys.argv[1:]:
+        sys.exit("Usage: ./start.sh [--eco]")
     RUNTIME.mkdir(exist_ok=True)
     with LOCK.open("a+") as lock:
         if occupied():

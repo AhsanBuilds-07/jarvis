@@ -31,12 +31,15 @@ def main():
         finally:
             listener.shutdown()
             thread.join()
-    server = subprocess.Popen(["./start.sh"])
+    server = subprocess.Popen(["./start.sh", "--eco"])
     try:
         for _ in range(80):
             try:
                 health = httpx.get("http://127.0.0.1:8765/health", trust_env=False).json()
                 assert health["pid"] == server.pid
+                assert health["phase"] == "5"
+                ai = httpx.get("http://127.0.0.1:8765/ai/status", trust_env=False).json()
+                assert ai["model"] == "qwen3:1.7b"
                 break
             except httpx.ConnectError:
                 time.sleep(.25)

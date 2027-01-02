@@ -26,3 +26,6 @@ Target an i5-1240P laptop with 16 GB RAM and integrated graphics. Keep the serve
 - Local Ollama, per-socket memory, streaming chat, voice playback, settings and lifecycle scripts are implemented. Keep model and speech processing on loopback and validate the selected local tag. Some qwen3:4b releases require thinking. The documented switchable 4B quantization handles direct replies when installed.
 - Run the automated, browser and real-model checks separately as described in README.md. The browser tests use synthetic input without opening a physical microphone.
 - Phase 6 desktop actions and Phase 7 persistent memory remain out of scope.
+- Fresh Phase 5 defaults are qwen3:1.7b, 2048 context tokens, 120 seconds idle and Balanced rendering. Respect existing .env overrides. Setup pulls one tag only. Eco uses 1.7B and defaults to immediate unloading.
+- Share one HTTP pool and one generation lock. Verify the selected local tag before generation or unload. Keep language examples inside the context budget and out of saved turns.
+- Test residency only with an idle Ollama service. For real CPU and memory numbers, record the model, context and measurement interval separately from headless rendering and voice worker memory.

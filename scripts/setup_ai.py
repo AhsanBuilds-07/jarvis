@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from backend.ai import ollama_client
-from backend.ai.ai_config import DIRECT_4B, USE_DIRECT_4B, Preferences
+from backend.ai.ai_config import Preferences
 
 
 async def setup():
@@ -33,12 +33,8 @@ async def setup():
         if not state["ready"]:
             sys.exit("The selected model did not pass local verification.")
         print(f"{model} ready.")
-        if (model == "qwen3:4b" and state.get("required") and USE_DIRECT_4B
-                and not Preferences().thinking and not state.get("direct_model")):
-            print(f"This tag requires thinking. Fetching {DIRECT_4B} for direct replies.", flush=True)
-            subprocess.run([cli, "pull", DIRECT_4B], check=True)
-            if not (await ollama_client.status(model)).get("direct_model"):
-                sys.exit("Direct model verification failed. Check ./scripts/ollama.sh list.")
+        if state.get("required"):
+            print("This release requires thinking. For direct replies select qwen3:1.7b or qwen3:4b-q4_K_M.")
     finally:
         if daemon and daemon.poll() is None:
             daemon.terminate()

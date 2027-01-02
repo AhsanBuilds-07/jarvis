@@ -28,7 +28,8 @@ class CommandHandler:
             if cmd == "system":
                 return CommandResult(f"CPU {stats['cpu']}%, memory {stats['ram']}%, disk {stats['disk']} used.")
             label = {"ram": "RAM", "cpu": "CPU", "disk": "Storage"}[cmd]
-            return CommandResult(f"{label} usage is {stats[cmd]} percent.")
+            free = f" {stats['available_mib']} MiB available." if cmd == "ram" else ""
+            return CommandResult(f"{label} usage is {stats[cmd]} percent." + free)
         if cmd == "tasks":
             pending = [t["name"] for t in tasks if not t.get("done")]
             return CommandResult("Your pending tasks are: " + "; ".join(pending) if pending else "You have no pending tasks.")

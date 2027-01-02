@@ -16,7 +16,7 @@ def route(text: str) -> Intent:
     cmd = re.sub(r"^(?:please |can you |could you |would you )+", "", raw.casefold())
     if not cmd:
         return Intent("system", "hello" if text.strip() else "empty")
-    if cmd in {"stop generating", "cancel generation", "stop generation", "stop", "रुको"}:
+    if cmd in {"stop generating", "cancel generation", "stop generation", "stop", "cancel", "रुको"}:
         return Intent("voice", "cancel")
     if re.fullmatch(r"(?:stop (?:speaking|talking)|mute|be quiet|chup ho jao|(?:bolna )?band karo|चुप हो जाओ)", cmd):
         return Intent("voice", "stop_speaking")
@@ -41,7 +41,7 @@ def route(text: str) -> Intent:
     for key, pattern in (("cpu", r"\b(?:cpu|processor)\b|सीपीयू"), ("ram", r"\b(?:ram|memory)\b|रैम"),
                          ("disk", r"\b(?:storage|disk)\b|स्टोरेज")):
         if re.search(pattern, cmd) and (re.fullmatch(pattern, cmd) or re.search(
-                r"\b(?:my|usage|used|using|kitni|kitna|current|utilization|status|use ho)\b|कितनी|उपयोग", cmd)):
+                r"\b(?:my|usage|available|free|used|using|kitni|kitna|current|utilization|status|use ho)\b|कितनी|उपयोग", cmd)):
             return Intent("system", key)
     if re.search(r"\b(?:my|this|mere) (?:current )?(?:system|computer|laptop|files?|folders?|processes|battery|ip|os|gpu|network|screen|tasks?|temperature|linux)\b", cmd):
         return Intent("unsupported")

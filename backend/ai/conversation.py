@@ -20,8 +20,11 @@ class Conversation:
     def __init__(self):
         self.turns: deque[Turn] = deque(maxlen=10)
 
-    def prepare(self, system: str, question: str, context: int, limit: int, retry: bool):
+    def prepare(self, system: str, question: str, context: int, limit: int, retry: bool, examples=(), opening=""):
         budget = context - tokens(system) - tokens(question) - 96
+        budget -= sum(tokens(item["content"]) for item in examples)
+        if opening:
+            budget -= tokens(opening)
         if budget < 128:
             raise ValueError("Please shorten the question or increase the context window.")
         # Keep room for a recent follow-up even on the 2048 setting.
@@ -40,7 +43,10 @@ class Conversation:
         for turn in reversed(pairs):
             messages.extend([{"role": "user", "content": turn.question},
                              {"role": "assistant", "content": turn.answer}])
+        messages.extend(examples)
         messages.append({"role": "user", "content": question})
+        if opening:
+            messages.append({"role": "assistant", "content": opening})
         return messages, output
 
     def remember(self, question: str, answer: str, generated: int, retry: bool):

@@ -36,6 +36,7 @@ export function createVoice(setSpeaking, setLevel, setError) {
     busy = false;
     cancelAnimationFrame(frame);
     player?.stop();
+    player?.disconnect();
     player = null;
     window.speechSynthesis?.cancel();
     setSpeaking(false);
@@ -49,6 +50,7 @@ export function createVoice(setSpeaking, setLevel, setError) {
     const finished = () => {
       if (epoch !== current) return;
       cancelAnimationFrame(frame);
+      player?.disconnect();
       player = null;
       setLevel(0);
       setSpeaking(false);
@@ -115,7 +117,9 @@ export function createVoice(setSpeaking, setLevel, setError) {
       recording = new MediaRecorder(mic);
       recording.ondataavailable = e => e.data.size && chunks.push(e.data);
       recording.onstop = async () => {
+        if (ticket !== captureEpoch) return;
         const data = await new Blob(chunks).arrayBuffer();
+        chunks.length = 0;
         if (ticket === captureEpoch) submit(data);
       };
       recording.onerror = () => {
@@ -132,7 +136,11 @@ export function createVoice(setSpeaking, setLevel, setError) {
       fail(error.name === "NotAllowedError" ? "Microphone permission was denied." : "Microphone is unavailable.");
     }
   }
-  return { unlock, listen, end, stop, enqueue(event, options) {
+  function release() {
+    context?.close();
+    context = null;
+  }
+  return { unlock, listen, end, stop, release, enqueue(event, options) {
     queue.push({ event, options });
     next();
   }};

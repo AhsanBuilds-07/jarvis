@@ -17,10 +17,36 @@ def installed():
     return bool(shutil.which("ollama") or (ROOT / ".runtime/ollama/bin/ollama").is_file())
 
 
+_http: httpx.AsyncClient | None = None
+
+
 @asynccontextmanager
 async def client():
-    async with httpx.AsyncClient(base_url=OLLAMA, trust_env=False, timeout=2.0) as http:
+    # Standalone setup and launcher checks each run in a short-lived event loop.
+    if _http is not None:
+        yield _http
+        return
+    limits = httpx.Limits(max_connections=6, max_keepalive_connections=2, keepalive_expiry=30)
+    async with httpx.AsyncClient(base_url=OLLAMA, trust_env=False, timeout=2.0, limits=limits) as http:
         yield http
+
+
+@asynccontextmanager
+async def pool():
+    """Share one connection pool for the FastAPI lifespan."""
+    global _http
+    async with client() as http:
+        _http = http
+        try:
+            yield
+        finally:
+            _http = None
+
+
+async def resident_models(http):
+    response = await http.get("/api/ps")
+    response.raise_for_status()
+    return {item["name"] for item in response.json()["models"] if local_name(item.get("name"))}
 
 
 async def status(model: str) -> dict:
@@ -51,6 +77,11 @@ async def status(model: str) -> dict:
                 direct = await status(DIRECT_4B)
                 if direct["ready"] and direct["thinking"]:
                     result["direct_model"] = DIRECT_4B
+            # Older daemons may lack /ps. Chat can still work without the indicator.
+            try:
+                result["loaded"] = sorted(await resident_models(http) & set(models))
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+                result["loaded"] = None
             return result
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         if result["running"]:
@@ -82,3 +113,18 @@ async def stream(payload: dict):
         raise AIError("Ollama timed out. Try a shorter prompt or qwen3:1.7b.") from None
     except (ValueError, AttributeError, TypeError, httpx.HTTPError):
         raise AIError("Could not read the local response. Check Ollama and the selected model.") from None
+
+
+async def unload(model):
+    """Unload only a model already resident. Never warm an unloaded model."""
+    try:
+        async with client() as http:
+            if not local_name(model) or model not in await resident_models(http):
+                return "No selected model is resident."
+            result = await http.post("/api/generate", json={"model": model, "keep_alive": 0, "stream": False}, timeout=12)
+            result.raise_for_status()
+            if model in await resident_models(http):
+                return "Unload requested. Ollama still reports the model resident."
+            return f"Unloaded {model}."
+    except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError):
+        raise AIError("Could not verify model unloading.") from None

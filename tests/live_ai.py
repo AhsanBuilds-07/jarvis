@@ -1,6 +1,7 @@
 """Explicit real-server smoke test. Uses synthetic speech, never a microphone."""
 import asyncio
 import json
+import re
 from pathlib import Path
 import sys
 from time import perf_counter
@@ -17,11 +18,12 @@ PROMPTS = [
     "Ab mujhe ye Hinglish mein samjhao.",
     "What is my current RAM usage?",
     "Add a task to learn PostgreSQL.",
-    "What tasks are pending?",
-    "Explain the previous Python concept again.",
+    "What are my pending tasks?",
+    "Explain my previous question in simpler words.",
     "Write a simple binary search program.",
     "Stop generating.",
-    "What is the difference between aggregation and composition?",
+    "Explain composition and aggregation.",
+    "पाइथन क्या है? सरल हिंदी में समझाओ।",
 ]
 BASE = "http://127.0.0.1:8765"
 WS = "ws://127.0.0.1:8765/ws"
@@ -80,16 +82,22 @@ async def request(ws, number, tasks, wav=None):
     answer = "".join(fragments).lower()
     assert answer and "<think" not in answer
     print(number, timing, len(fragments), "chunks", len(metrics), "metrics", answer[:140].replace("\n", " "))
+    if number == 1:
+        assert "jarvis" in answer
     if number == 2:
         assert "decorator" in answer and len(fragments) > 1
     if number == 3:
-        assert "decorator" in answer and any(word in answer for word in (" hai", " ka ", " ko ", " ke "))
+        # Check the generated explanation independently of any assistant opening.
+        body = answer.removeprefix("bilkul! jab hum")
+        assert "decorator" in body and re.search(r"\b(hai|ka|ko|ke|ek|mein|ki|toh|karte|hain)\b", body)
     if number == 7:
         assert "decorator" in answer
     if number == 8:
         assert "binary" in answer
     if number == 10:
         assert "aggregation" in answer and "composition" in answer
+    if number == 11 and not wav:
+        assert sum("\u0900" <= c <= "\u097f" for c in answer) >= 12
     return metrics
 
 
@@ -102,19 +110,22 @@ async def main():
     if "--voice-only" in sys.argv:
         wav = TextToSpeech().synthesize("What is the Python programming language?")
         assert wav
-        async with websockets.connect(WS, max_size=12_000_000) as ws:
-            await request(ws, 11, [], wav)
+        async with websockets.connect(WS, origin=BASE, proxy=None, max_size=12_000_000) as ws:
+            await request(ws, 12, [], wav)
         return
-    async with websockets.connect(WS, max_size=12_000_000) as ws:
+    async with websockets.connect(WS, origin=BASE, proxy=None, max_size=12_000_000) as ws:
         if "--identity" in sys.argv:
             await request(ws, 1, [])
             return
-        for number in range(1, 11):
+        for number in range(1, len(PROMPTS) + 1):
             if number == 9:
                 await ws.send(json.dumps(dict(type="command", command="Explain sorting algorithms in detail.",
                                               options={"model": "qwen3:1.7b"} if "--light" in sys.argv else ({"model":"qwen3:4b-q4_K_M"} if "--hybrid" in sys.argv else {}))))
-                while json.loads(await ws.recv())["type"] != "ai_response_start":
-                    pass
+                while True:
+                    progress = json.loads(await asyncio.wait_for(ws.recv(), 90))
+                    if progress["type"] == "ai_response_start":
+                        break
+                    assert progress["type"] not in {"ai_error", "request_error"}, progress.get("message")
                 start = perf_counter()
                 await ws.send(json.dumps({"type": "command", "command": PROMPTS[8]}))
                 while json.loads(await asyncio.wait_for(ws.recv(), 3))["type"] != "ai_cancelled":
@@ -132,8 +143,8 @@ async def main():
     if "--voice" in sys.argv:
         wav = TextToSpeech().synthesize("What is the Python programming language?")
         assert wav, "Configure Piper first."
-        async with websockets.connect(WS, max_size=12_000_000) as ws:
-            await request(ws, 11, [], wav)
+        async with websockets.connect(WS, origin=BASE, proxy=None, max_size=12_000_000) as ws:
+            await request(ws, 12, [], wav)
     assert not failures, f"Check prompts {failures}"
 
 

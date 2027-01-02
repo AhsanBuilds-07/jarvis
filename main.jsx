@@ -36,10 +36,43 @@ const labels = {
   permission: "Waiting for microphone permission…", listening: "Listening…",
   understanding: "Understanding…", thinking: "Thinking…", generating: "Generating…", speaking: "Speaking…",
 };
+function Clock() {
+  const [now, time] = useState(new Date());
+  useEffect(() => {
+    let timer;
+    function sync() {
+      clearInterval(timer);
+      if (document.hidden) return;
+      time(new Date());
+      timer = setInterval(() => time(new Date()), 1000);
+    }
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, []);
+  const clock = now.toLocaleTimeString("en-GB");
+  return (
+        <div className="clock">
+          {clock}
+          <span>
+            {now
+              .toLocaleDateString("en-GB", {
+                weekday: "short",
+                day: "numeric",
+                month: "short",
+              })
+              .toUpperCase()}
+          </span>
+        </div>
+  );
+}
+
 function App() {
   const jarvis = useJarvis();
   const { stats, tasks, save, online, ai, phase, busy, voice, speaking, level, messages, run, error } = jarvis;
-  const [now, time] = useState(new Date());
   const [value, set] = useState("");
   const [settings, showSettings] = useState(false);
   const [expanded, expand] = useState(false);
@@ -47,11 +80,7 @@ function App() {
   const state = speaking ? "speaking" : error ? "error" : phase;
   const pending = tasks.filter(t => !t.done);
   const chat = messages.length > 0 || expanded;
-  const clock = now.toLocaleTimeString("en-GB");
-  useEffect(() => {
-    const timer = setInterval(() => time(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const lowMemory = stats?.available_mib < 1536;
   const [paused, pause] = useState(
     () => matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
@@ -65,7 +94,7 @@ function App() {
     set("Add task ");
     input.current.focus();
   }
-  const h = now.getHours();
+  const h = new Date().getHours();
   return (
     <>
       <header>
@@ -85,18 +114,7 @@ function App() {
           </svg>
           JARVIS
         </strong>
-        <div className="clock">
-          {clock}
-          <span>
-            {now
-              .toLocaleDateString("en-GB", {
-                weekday: "short",
-                day: "numeric",
-                month: "short",
-              })
-              .toUpperCase()}
-          </span>
-        </div>
+        <Clock />
         <div className="top">
           <button
             title={paused ? "Resume animation" : "Pause animation"}
@@ -134,16 +152,20 @@ function App() {
             </div>
           ))}
           <footer>
-            {stats ? "Linux  /  Live readings" : "Waiting for Linux server"}
+            {stats ? <div className="memory-info">
+              <span>{(stats.available_mib / 1024).toFixed(1)} GiB available</span>
+              <button title="Performance settings" onClick={() => showSettings(true)}>{jarvis.quality}</button>
+            </div> : "Waiting for Linux server"}
           </footer>
         </section>
         <article>
           <button className="tag" onClick={() => showSettings(true)} title={ai?.message || "Local AI settings"}>
             <i className={ai?.ready ? "online" : "offline"} />
-            {ai?.ready ? "LOCAL AI ONLINE" : !online ? "RECONNECTING" : ai ? "LOCAL AI OFFLINE" : "CHECKING AI"}
-            <span>{ai?.direct_model && !jarvis.options?.thinking ? ai.direct_model : jarvis.options?.model}</span>
+            Local AI · {jarvis.status}
+            {jarvis.model && <span>{jarvis.model}</span>}
           </button>
-          <Core paused={paused || expanded} pulse={jarvis.pulse} voiceState={state} audioLevel={level} />
+          <Core quality={["thinking","generating"].includes(phase) ? "Eco" : jarvis.quality}
+            paused={paused || expanded || settings} pulse={jarvis.pulse} voiceState={state} audioLevel={level} />
           {!chat && <>
             <h1>Good {h < 12 ? "morning" : h < 17 ? "afternoon" : "evening"}, <em>Ahsan.</em></h1>
             <p>{ai && !ai.ready ? ai.message : "How can I help you today?"}</p>
@@ -200,6 +222,11 @@ function App() {
             reset={type => { jarvis.reset(type); if (type === "new_chat") expand(true); input.current.focus(); }}
             retry={() => run("", "regenerate")} busy={busy} />
         </React.Suspense>}
+        {lowMemory && <div className="memory-alert" role="alert">
+          Low memory · {stats.available_mib} MiB available
+          {jarvis.loaded && !busy && <button onClick={jarvis.unload}>Unload {jarvis.model}</button>}
+          {jarvis.modelNotice}
+        </div>}
         <div className="voice-status" role="status">
           {(error || busy || speaking) && <>
             <span className={"state-dot " + state} />{error || labels[state]}
@@ -208,7 +235,7 @@ function App() {
         </div>
         <form onSubmit={e => {
           e.preventDefault();
-          if (!busy || /^(?:jarvis,? )?(?:stop|cancel|chup)/i.test(value)) {
+          if (!busy || /^(?:(?:hey )?jarvis,? )?(?:please )?(?:stop|cancel|chup|mute|be quiet|band karo|रुको|चुप)/i.test(value.trim())) {
             run(value);
             set("");
           }

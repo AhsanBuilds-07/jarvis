@@ -37,7 +37,7 @@ class SpeechToText:
                         self.model_size,
                         device="cpu",
                         compute_type="int8",
-                        cpu_threads=4,
+                        cpu_threads=2 if settings.eco else 4,
                         local_files_only=True,
                         download_root=str(settings.model_dir),
                     )

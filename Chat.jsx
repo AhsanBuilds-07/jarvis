@@ -60,7 +60,8 @@ const Bubble = memo(function Bubble({ item, retry }) {
       {item.text}
     </Markdown> : <div className="plain">{item.text}</div>}
     {item.timing && <div className="timing">
-      {(item.timing.first_ms / 1000).toFixed(1)}s to first text
+      {item.timing.model} · {(item.timing.first_ms / 1000).toFixed(1)}s to first text
+      {" · " + (item.timing.total_ms / 1000).toFixed(1) + "s total"}
       {item.timing.tokens_per_second && " · " + item.timing.tokens_per_second + " tokens/s"}
       {item.timing.voice_ms && " · " + (item.timing.voice_ms / 1000).toFixed(1) + "s from voice"}
     </div>}

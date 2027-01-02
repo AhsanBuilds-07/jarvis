@@ -20,8 +20,13 @@ export default function useJarvis() {
   const [phase, setPhase] = useState("idle");
   const [speaking, setSpeaking] = useState(false);
   const [error, setError] = useState("");
-  const [level, setLevel] = useState(0);
+  // Keep meter samples out of React's render cycle. Only the core needs them.
+  const level = useRef(0);
+  const [modelNotice, setModelNotice] = useState("");
+  const previousReply = useRef(null);
   const [pulse, trigger] = useState(0);
+  const [quality, setQuality] = useState("Balanced");
+  const selected = useRef();
   const socket = useRef();
   const current = useRef(0);
   const pending = useRef(false);
@@ -29,7 +34,7 @@ export default function useJarvis() {
   const taskList = useRef(tasks);
   const preferences = useRef();
   preferences.current = { options, voice };
-  const [audio] = useState(() => createVoice(setSpeaking, setLevel, setError));
+  const [audio] = useState(() => createVoice(setSpeaking, value => { level.current = value; }, setError));
 
   function send(request) {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(request));
@@ -52,10 +57,11 @@ export default function useJarvis() {
   }
   function changeVoice(next) {
     if (next.enabled) audio.unlock();
-    else silence();
+    else { silence(); audio.release(); }
     setVoice(next);
   }
   function finish() {
+    previousReply.current = null;
     pending.current = false;
     setPhase("idle");
   }
@@ -68,8 +74,30 @@ export default function useJarvis() {
   function add(item) {
     setMessages(items => [...items.slice(-39), item]);
   }
+  function restoreReply() {
+    const previous = previousReply.current;
+    if (previous) amend(() => previous);
+  }
+  function changeQuality(value) {
+    setModelNotice("");
+    const eco = value === "Eco";
+    if ((selected.current === "Eco") !== eco) {
+      setAI(null);
+      send({ type: "quality", eco, options: preferences.current.options || undefined });
+    }
+    selected.current = value;
+    setQuality(value);
+  }
   function handle(event) {
     const { type, data, text } = event;
+    if (type === "connected") {
+      selected.current ||= event.eco ? "Eco" : "Balanced";
+      setQuality(selected.current);
+      if ((selected.current === "Eco") !== event.eco || preferences.current.options)
+        send({ type: "quality", eco: selected.current === "Eco", options: preferences.current.options || undefined });
+      return;
+    }
+    if (type === "ai_unload_result") return setModelNotice(event.message);
     if (type === "metrics") return setStats(data);
     if (type === "voice_status") return setWake(data.wake_word_reason);
     if (type === "ai_ready" || type === "ai_unavailable") {
@@ -77,7 +105,8 @@ export default function useJarvis() {
         setOptions(event.defaults);
         setVoice(v => ({ ...event.voice_defaults, enabled: v.enabled }));
       }
-      if (!preferences.current.options || preferences.current.options.model === data.model) setAI(data);
+      const expected = selected.current === "Eco" ? "qwen3:1.7b" : preferences.current.options?.model;
+      if (!expected || expected === data.model) setAI(data);
       return;
     }
     if (type === "chat_cleared") {
@@ -96,7 +125,8 @@ export default function useJarvis() {
         break;
       case "ai_response_start":
         setPhase("generating");
-        add({ role: "assistant", ai: true, text: "" });
+        if (previousReply.current) amend(() => ({ role: "assistant", ai: true, text: "" }));
+        else add({ role: "assistant", ai: true, text: "" });
         break;
       case "ai_response_chunk":
         amend(item => ({ ...item, text: item.text + text }));
@@ -126,12 +156,14 @@ export default function useJarvis() {
         if (silent.current) audio.stop();
         break;
       case "ai_cancelled":
-        amend(item => item.done ? item : { ...item, note: "Stopped" });
+        if (previousReply.current) restoreReply();
+        else amend(item => item.done ? item : { ...item, note: "Stopped" });
         finish();
         break;
       case "request_error":
       case "voice_error":
       case "ai_error":
+        restoreReply();
         audio.stop();
         audio.end(true);
         setError(event.message);
@@ -141,12 +173,14 @@ export default function useJarvis() {
   }
   useEffect(() => {
     let alive = true, retry;
+    const visibility = () => send({ type: "visibility", hidden: document.hidden });
+    document.addEventListener("visibilitychange", visibility);
     function connect() {
       const ws = new WebSocket("ws://" + location.host + "/ws");
       socket.current = ws;
       ws.onopen = () => {
         setOnline(true);
-        if (preferences.current.options) send({ type: "ai_status", options: preferences.current.options });
+        if (document.hidden) visibility();
       };
       ws.onmessage = e => handle(JSON.parse(e.data));
       ws.onclose = () => {
@@ -154,6 +188,7 @@ export default function useJarvis() {
         audio.stop();
         audio.end(true);
         setOnline(false);
+        setModelNotice("");
         setStats(null);
         setAI(null);
         setMessages([]);
@@ -165,6 +200,8 @@ export default function useJarvis() {
     connect();
     return () => {
       alive = false;
+      document.removeEventListener("visibilitychange", visibility);
+      audio.release();
       clearTimeout(retry);
       socket.current?.close();
       audio.end(true);
@@ -191,7 +228,7 @@ export default function useJarvis() {
     const control = command.toLowerCase().replace(/^(?:hey )?jarvis[ ,]+/, "")
       .replace(/^(?:please |can you |could you |would you )+/, "").replace(/[.!?।]+$/, "");
     if (/^(stop speaking|stop talking|mute|chup ho jao|be quiet|(?:bolna )?band karo|चुप हो जाओ)$/.test(control)) return silence();
-    if (/^(stop|stop generating|cancel generation|stop generation|रुको)$/.test(control)) return cancel();
+    if (/^(stop|stop generating|cancel generation|stop generation|cancel|रुको)$/.test(control)) return cancel();
     if (/^(clear|clear chat|new chat)$/.test(control)) return reset(control === "new chat" ? "new_chat" : "clear_chat");
     if (pending.current) return;
     pending.current = true;
@@ -199,6 +236,7 @@ export default function useJarvis() {
     if (voice.enabled) audio.unlock();
     silent.current = !voice.enabled;
     setError("");
+    setModelNotice("");
     trigger(p => p + 1);
     const request = { type, command, id: ++current.current, tasks: taskList.current, voice_options: voice, options: options || undefined };
     if (type === "audio_start") {
@@ -218,19 +256,32 @@ export default function useJarvis() {
       });
       return;
     }
-    if (type === "regenerate") setMessages(items => items.slice(0,-1));
+    if (type === "regenerate") previousReply.current = messages.at(-1);
     else add({ role: "user", text: command });
     setPhase("understanding");
     send(request);
   }
   function configure(next) {
     setOptions(next);
+    setModelNotice("");
     if (options.model !== next.model) {
       setAI(null);
       send({ type: "ai_status", options: next });
     }
   }
-  return { stats, online, ai, options, configure, voice, changeVoice, wake, messages, tasks,
+  function unload() {
+    setModelNotice("Checking model…");
+    send({ type: "ai_unload", options });
+  }
+  const model = ai?.direct_model && !options?.thinking && quality !== "Eco" ? ai.direct_model :
+    quality === "Eco" ? "qwen3:1.7b" : options?.model || ai?.model;
+  const loaded = ai?.loaded?.includes(model);
+  const status = !online ? "Reconnecting" : !ai ? "Checking AI" :
+    !ai.running ? "Offline" : !ai.ready ? "Model unavailable" :
+    phase === "thinking" ? (loaded ? "Thinking" : "Loading") :
+    phase === "generating" ? "Generating" : "Online";
+  return { quality, changeQuality, model, status, loaded, unload, modelNotice,
+    stats, online, ai, options, configure, voice, changeVoice, wake, messages, tasks,
     save, phase, busy: phase !== "idle", speaking, error, level, pulse, silence, cancel, reset, run,
     end: () => audio.end(), refresh: () => send({ type: "ai_status", options: options || undefined }) };
 }

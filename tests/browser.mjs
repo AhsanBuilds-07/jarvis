@@ -17,6 +17,15 @@ try {
   await page.addInitScript(() => {
     // Replace capture before app code loads. No microphone permissions.
     window.captures = 0;
+    window.draws = 0;
+    const gl = window.WebGL2RenderingContext?.prototype;
+    if (gl) {
+      const draw = gl.drawElements;
+      gl.drawElements = function (...args) {
+        window.draws++;
+        return draw.apply(this, args);
+      };
+    }
     navigator.mediaDevices.getUserMedia = async () => {
       window.captures++;
       if (!window.synthetic) throw new DOMException("Denied", "NotAllowedError");
@@ -44,10 +53,47 @@ try {
   const checkWidth = async () => assert.ok(await page.evaluate(() =>
     document.documentElement.scrollWidth <= innerWidth));
   await page.goto(base);
-  await page.getByText("Linux / Live readings").waitFor();
+  await page.locator(".memory-info").waitFor();
+  await page.waitForSelector(".core canvas, .core.fallback");
+  await page.evaluate(() => document.fonts.ready);
   await page.waitForSelector(".tag .online");
   await checkWidth();
   await page.screenshot({ path: "/tmp/jarvis-home.png" });
+  await click("Assistant settings");
+  const quality = page.getByLabel("Animation quality");
+  await quality.selectOption("Eco");
+  await page.waitForSelector('.core[data-quality="Eco"]');
+  assert.equal(await page.getByLabel("Model", {exact:true}).inputValue(), "qwen3:1.7b");
+  assert.equal(await page.getByLabel("Model idle timeout").inputValue(), "0");
+  await page.getByLabel("Unload immediately in Eco Mode").uncheck();
+  await page.getByLabel("Model idle timeout").selectOption("30");
+  await quality.selectOption("High");
+  await page.waitForSelector('.core[data-quality="High"]');
+  await quality.selectOption("Balanced");
+  assert.equal(await page.getByLabel("Model idle timeout").inputValue(), "30");
+  await page.waitForSelector(".tag .online");
+  await page.screenshot({ path: "/tmp/jarvis-settings.png" });
+  await click("Close settings");
+  await page.evaluate(() => {
+    window.lastSocket.onmessage({data: JSON.stringify({type:"metrics",data:{available_mib:900}})});
+  });
+  await page.getByText(/Low memory/).waitFor();
+  if (await page.locator(".core canvas").count()) {
+    assert.equal(await page.locator("canvas").count(), 1);
+    await page.waitForFunction(() => window.draws > 0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", {value: true, configurable: true});
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const hidden = await page.evaluate(() => window.draws);
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => window.draws), hidden);
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForFunction(n => window.draws > n, hidden);
+  }
   await click("Pause animation");
   await click("Resume animation");
   await type("Add a task to learn PostgreSQL.");
@@ -96,6 +142,9 @@ try {
   for (const width of [320, 390, 768, 1024]) {
     await page.setViewportSize({ width, height: 812 });
     await checkWidth();
+    await click("Assistant settings");
+    assert.ok(await page.locator(".voice-settings").evaluate(el => el.scrollWidth <= el.clientWidth));
+    await click("Close settings");
     if (width === 390) await page.screenshot({path:"/tmp/jarvis-mobile.png",fullPage:true});
     await click("Expand conversation");
     await checkWidth();
@@ -107,6 +156,9 @@ try {
   assert.equal(await page.locator(".bubble").count(), 0);
   await type("tasks");
   await page.getByText("You have no pending tasks.").waitFor();
+  await click("Assistant settings");
+  await page.getByRole("button", { name: "Clear history" }).click();
+  await page.locator(".conversation").waitFor({state:"detached"});
   assert.equal(await page.evaluate(() => window.captures), 0);
   await click("Push to talk");
   await page.getByText(/permission was denied/).waitFor();

@@ -1,5 +1,6 @@
 """FastAPI service for the local JARVIS dashboard."""
 import asyncio
+from contextlib import asynccontextmanager
 import os
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -8,20 +9,36 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend.ai import ollama_client
-from backend.ai.ai_config import Preferences
-from backend.config.settings import ROOT
+from backend.ai.ai_config import Preferences, effective
+from backend.config.settings import ROOT, settings
 from backend.session import Session
 from backend.system_metrics import metrics
 from backend.voice.voice_service import VoiceService
 
 DIST = ROOT / "dist"
-app = FastAPI(title="JARVIS local backend", version="5.0.0", docs_url=None, redoc_url=None)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+LOCAL_HOSTS = {"127.0.0.1:8765", "localhost:8765"}
 voice_service = VoiceService()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    async with ollama_client.pool():
+        try:
+            yield
+        finally:
+            voice_service.release()
+
+
+app = FastAPI(title="JARVIS local backend", version="5.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
 @app.middleware("http")
 async def local_page(request, call_next):
+    origin = request.headers.get("origin")
+    host = request.headers.get("host")
+    if origin and (host not in LOCAL_HOSTS or origin != f"http://{host}"):
+        return JSONResponse({"detail": "Local requests only."}, status_code=403)
     response = await call_next(request)
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; connect-src 'self' ws://127.0.0.1:8765 ws://localhost:8765; "
@@ -49,13 +66,14 @@ async def voice_status():
 
 @app.get("/ai/status")
 async def ai_status():
-    return await ollama_client.status(Preferences().model)
+    return await ollama_client.status(effective(Preferences(), settings.eco).model)
 
 
 @app.websocket("/ws")
 async def events(websocket: WebSocket) -> None:
     origin = websocket.headers.get("origin")
-    if origin is not None and origin not in {"http://127.0.0.1:8765", "http://localhost:8765"}:
+    host = websocket.headers.get("host")
+    if host not in LOCAL_HOSTS or origin != f"http://{host}":
         await websocket.close(code=1008)
         return
     await websocket.accept()

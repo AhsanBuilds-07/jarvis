@@ -23,10 +23,23 @@ class TextToSpeech:
     def _load(self):
         if self._voice is None and self.available:
             try:
-                from piper import PiperVoice
+                from piper_tts import PiperVoice
+                from piper_tts.config import PiperConfig
+                import onnxruntime as ort
+                import json
             except ImportError:
-                return None
-            self._voice = PiperVoice.load(str(settings.piper_model))
+                from piper import PiperVoice
+                self._voice = PiperVoice.load(str(settings.piper_model))
+            else:
+                options = ort.SessionOptions()
+                options.intra_op_num_threads = 2
+                options.inter_op_num_threads = 1
+                options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+                with open(str(settings.piper_model) + ".json", encoding="utf-8") as handle:
+                    config = PiperConfig.from_dict(json.load(handle))
+                session = ort.InferenceSession(str(settings.piper_model), sess_options=options,
+                                               providers=["CPUExecutionProvider"])
+                self._voice = PiperVoice(config=config, session=session)
         return self._voice
 
     def synthesize(self, text: str, rate: float = 1.0, volume: float = 1.0) -> bytes | None:
