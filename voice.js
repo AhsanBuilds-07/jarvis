@@ -141,6 +141,7 @@ export function createVoice(setSpeaking, setLevel, setError) {
     context = null;
   }
   return { unlock, listen, end, stop, release, enqueue(event, options) {
+    if (queue.length >= 16) return;
     queue.push({ event, options });
     next();
   }};

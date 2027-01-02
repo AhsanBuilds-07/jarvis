@@ -61,7 +61,20 @@ def report(action):
         return ranks(what == "top_cpu")
     data = metrics()
     h, remainder = divmod(data["uptime"], 3600)
+    if what == "slow":
+        suggestions = []
+        if data["available_mib"] < 2048:
+            suggestions.append("Memory is low. Unload the AI model or check top memory.")
+        if data["cpu"] >= 75:
+            suggestions.append("CPU load is high. Try Eco mode and check top CPU.")
+        if data["free_gib"] < 10:
+            suggestions.append("Disk space is low. Review large files in Downloads.")
+        if not suggestions:
+            suggestions.append("No obvious bottleneck in this sample. Check top CPU and top memory during the slowdown.")
+        return f"CPU {data['cpu']}%, RAM {data['ram']}%, {data['free_gib']} GiB free. " + " ".join(suggestions)
     return {
+        "system": (f"CPU {data['cpu']}%, RAM {data['ram']}% ({data['available_mib']} MiB available), "
+                   f"disk {data['disk']}% ({data['free_gib']} GiB free)."),
         "battery": (f"Battery {data['battery']}% · {data['charging']}" if data["battery"] is not None
                     else "No battery reading available."),
         "temperature": f"CPU package {data['temperature']} °C." if data["temperature"] is not None else "No CPU temperature sensor available.",
@@ -69,6 +82,4 @@ def report(action):
         "memory": f"RAM {data['ram']}% used, {data['available_mib']} MiB available.",
         "storage": f"Storage {data['disk']}% used, {data['free_gib']} GiB free on /.",
         "jarvis": f"JARVIS Python server RSS {data['jarvis_mib']} MiB, excluding separate model workers.",
-        "slow": (f"CPU {data['cpu']}%, RAM {data['ram']}%, {data['free_gib']} GiB free. "
-                 "Try Eco mode. Check top CPU and top memory for likely contributors."),
     }[what]

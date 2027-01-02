@@ -13,3 +13,5 @@ python-dotenv>=1,<2
 pydantic>=2.7,<3
 # Uvicorn 0.34 uses the legacy websockets API.
 websockets>=15,<18
+# Desktop actions use the standard library and optional Linux tools.
+# Screenshots use the system interpreter with python3-gi. See README.md.

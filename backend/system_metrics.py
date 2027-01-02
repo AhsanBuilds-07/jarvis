@@ -9,6 +9,8 @@ _lock = Lock()
 _sample = None
 _last = 0
 _cache = {}
+_sensors = None
+_next_probe = 0
 
 
 def _cpu_sample():
@@ -17,22 +19,31 @@ def _cpu_sample():
     return sum(values), sum(values[3:5])
 
 
-def _battery():
-    for device in Path("/sys/class/power_supply").glob("BAT*"):
-        try:
-            return int((device / "capacity").read_text()), (device / "status").read_text().strip()
-        except (ValueError, OSError):
-            continue
-    return None, None
+def _devices(now):
+    """Discover Linux sensor paths at most once a minute, only on a metrics read."""
+    global _sensors, _next_probe
+    if _sensors is None or now >= _next_probe:
+        battery = next(Path("/sys/class/power_supply").glob("BAT*/capacity"), None)
+        temperature = None
+        for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+            try:
+                if (zone / "type").read_text().strip() in {"x86_pkg_temp", "cpu-thermal", "cpu_thermal"}:
+                    temperature = zone / "temp"
+                    break
+            except OSError:
+                continue
+        _sensors = battery, temperature
+        _next_probe = now + 60
+    return _sensors
 
 
-def _temperature():
-    for device in Path("/sys/class/thermal").glob("thermal_zone*"):
+def _read(path, numeric=True):
+    if path is not None:
         try:
-            if (device / "type").read_text().strip() in {"x86_pkg_temp", "cpu-thermal", "cpu_thermal"}:
-                return round(int((device / "temp").read_text())/1000)
-        except (ValueError, OSError):
-            continue
+            value = path.read_text().strip()
+            return int(value) if numeric else value
+        except (OSError, ValueError):
+            pass
     return None
 
 
@@ -50,11 +61,14 @@ def metrics():
         _sample = total, idle
         memory = {line.split(":")[0]: int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()}
         disk = shutil.disk_usage("/")
-        battery, charging = _battery()
+        capacity, sensor = _devices(now)
+        battery = _read(capacity)
+        charging = _read(capacity.with_name("status"), False) if capacity else None
+        temp = _read(sensor)
         _cache = dict(cpu=round(cpu), ram=round(100*(1-memory["MemAvailable"]/max(1, memory["MemTotal"]))),
                       disk=round(100*disk.used/max(1, disk.total)), free_gib=round(disk.free/2**30, 1),
                       available_mib=memory["MemAvailable"]//1024, battery=battery, charging=charging,
-                      uptime=int(float(Path("/proc/uptime").read_text().split()[0])), temperature=_temperature(),
+                      uptime=int(float(Path("/proc/uptime").read_text().split()[0])), temperature=round(temp / 1000) if temp is not None else None,
                       jarvis_mib=round(int(Path("/proc/self/statm").read_text().split()[1])*os.sysconf("SC_PAGE_SIZE")/2**20, 1))
         _last = now
         return dict(_cache)

@@ -4,6 +4,16 @@ import { readFileSync } from "node:fs";
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome" });
 try {
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+  await page.addInitScript(() => {
+    // The one indexed Points mesh is drawn once per frame.
+    window.orbFrames = 0;
+    const gl = WebGL2RenderingContext.prototype;
+    const draw = gl.drawElements;
+    gl.drawElements = function (mode, ...args) {
+      if (mode === this.POINTS) window.orbFrames++;
+      return draw.call(this, mode, ...args);
+    };
+  });
   await page.goto("http://127.0.0.1:8765/");
   await page.waitForSelector(".core canvas");
   const canvas = page.locator(".core canvas");
@@ -33,9 +43,13 @@ try {
   };
   await page.waitForTimeout(2500);
   const first = await sample();
+  const frames = await page.evaluate(() => window.orbFrames);
   const start = Date.now();
   await page.waitForTimeout(8000);
   const end = await sample();
+  const drawn = await page.evaluate(() => window.orbFrames) - frames;
+  console.log("Orb FPS", (1000 * drawn / (Date.now() - start)).toFixed(1));
+  if (process.env.TEST_PAUSED ? drawn !== 0 : drawn === 0) throw new Error("Unexpected animation state");
   for (const [type, value] of Object.entries(end)) {
     console.log(type, "RSS MiB", value.rss.toFixed(1), "CPU % of one core", ((value.cpu-first[type].cpu)*100000/(Date.now()-start)).toFixed(1));
   }

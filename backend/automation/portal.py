@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import sys
 from urllib.parse import unquote, urlsplit
 
@@ -30,6 +31,7 @@ def screenshot(dest):
     request = GLib.Variant("(sa{sv})", ("", options))
     handle, = bus.call_sync(BUS, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Screenshot",
                             "Screenshot", request, None, Gio.DBusCallFlags.NONE, 4000, None).unpack()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, loop.quit)
     GLib.timeout_add_seconds(60, loop.quit)
     loop.run()
     bus.signal_unsubscribe(sub)

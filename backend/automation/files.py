@@ -6,7 +6,6 @@ import itertools
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import time
 
@@ -16,7 +15,7 @@ from .common import Action, Unavailable, executable, open_default, run
 
 def approved():
     home = Path.home()
-    roots = {name.lower(): home / name for name in ("Desktop", "Downloads", "Documents")}
+    roots = {name.lower(): home / name for name in ("Desktop", "Downloads", "Documents", "Pictures")}
     for item in os.getenv("JARVIS_PROJECT_DIRS", "").split(os.pathsep):
         path = Path(item).expanduser()
         if (path.is_absolute() and path != home and path.is_relative_to(home)
@@ -40,7 +39,7 @@ WRITE = {"folder", "text_file", "rename", "copy", "move", "trash", "organize"}
 def valid_name(name):
     return (0 < len(name.encode()) <= 200 and not name.startswith((".", "-"))
             and not re.search(r'[/\\\x00-\x1f\x7f]', name)
-            and name.casefold() not in {"node_modules", "models", "__pycache__", "dist", "credentials.json"}
+            and name.casefold() not in {"node_modules", "models", "__pycache__", "dist", "build", "venv", "target", "credentials.json"}
             and Path(name).suffix.lower() not in {".key", ".pem", ".env", ".desktop", ".p12"})
 
 
@@ -53,7 +52,7 @@ def checked(path):
 
 def resolve(value, default="desktop"):
     parts = value.split("/")
-    if not all(valid_name(s) for s in parts) or len(parts) > 10:
+    if not all(valid_name(s) for s in parts) or len(parts) > 10 or (len(parts) > 1 and parts[0].casefold() not in ROOTS):
         raise Unavailable("Use a relative name in an approved folder, without hidden paths or traversal.")
     root = ROOTS.get(parts[0].casefold())
     if root is not None:
@@ -76,7 +75,7 @@ def fingerprint(path):
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
             or info.st_mode & 0o111 or path.suffix.lower()[1:] not in DOCUMENTS):
         raise Unavailable("Only user-owned, non-executable documents and media are eligible.")
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 @contextmanager
@@ -168,7 +167,34 @@ def trash(path):
         raise Unavailable("Could not verify Trash.")
 
 
-def apply(kind, item):
+def copy_document(item, src, dst, stop):
+    """Stage an anonymous file. Cancellation and disk errors leave the old file intact."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(item.source.name, flags, dir_fd=src), "rb") as inp:
+        info = os.fstat(inp.fileno())
+        if (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns) != item.original:
+            raise Unavailable("The source changed after preview.")
+        try:
+            fd = os.open(".", os.O_TMPFILE | os.O_WRONLY, 0o600, dir_fd=dst)
+        except OSError:
+            raise Unavailable("This filesystem does not support safe temporary copies.") from None
+        with os.fdopen(fd, "wb") as out:
+            remaining = info.st_size
+            while remaining and not stop.is_set():
+                block = inp.read(min(remaining, 128 * 1024))
+                if not block:
+                    raise Unavailable("Source file changed during copy.")
+                remaining -= out.write(block)
+            out.flush()
+            if stop.is_set() or change(item.source, item.dest) != item:
+                raise Unavailable("Copy stopped or a file changed. No copy published.")
+            if item.existing:
+                trash(item.dest)
+            # linkat publishes the completed file exclusively, without an overwrite.
+            os.link(f"/proc/self/fd/{fd}", item.dest.name, dst_dir_fd=dst, follow_symlinks=True)
+
+
+def apply(kind, item, stop):
     source, dest = item.source, item.dest
     if change(source, dest) != item:
         raise Unavailable("A file changed after preview. Request a fresh review.")
@@ -179,20 +205,19 @@ def apply(kind, item):
         with parent(dest.parent) as directory:
             os.mkdir(dest.parent.name, 0o700, dir_fd=directory)
     with parent(source) as src, parent(dest) as dst:
-        if item.existing:
-            trash(dest)
         if kind == "copy":
-            with os.fdopen(os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=src), "rb") as inp:
-                flags = os.O_EXCL | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW
-                with os.fdopen(os.open(dest.name, flags, 0o600, dir_fd=dst), "wb") as out:
-                    shutil.copyfileobj(inp, out, 128 * 1024)
+            copy_document(item, src, dst, stop)
         else:
             # Linux RENAME_NOREPLACE rejects even a last-moment collision.
             import ctypes
             rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-            if not rename or rename(src, os.fsencode(source.name), dst, os.fsencode(dest.name), 1):
+            if not rename:
+                raise Unavailable("Safe rename is unavailable on this system.")
+            if item.existing:
+                trash(dest)
+            if rename(src, os.fsencode(source.name), dst, os.fsencode(dest.name), 1):
                 raise Unavailable("Safe rename unavailable or the destination changed.")
-    if not fingerprint(dest) or dest.stat().st_size != item.original[2]:
+    if not fingerprint(dest) or dest.stat().st_size != item.original[2] or (kind != "copy" and source.exists()):
         raise Unavailable("Could not verify the destination file.")
 
 
@@ -255,7 +280,7 @@ def execute(action, changes, stop):
                 os.mkdir(path.name, 0o700, dir_fd=fd)
             else:
                 os.close(os.open(path.name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=fd))
-        if not path.exists():
+        if not (path.is_dir() if kind == "folder" else fingerprint(path)) or path.is_symlink():
             raise Unavailable("Creation could not be verified.")
         return f"Created {path}."
     if not changes:
@@ -265,7 +290,7 @@ def execute(action, changes, stop):
         if stop.is_set():
             break
         try:
-            apply(kind, item)
+            apply(kind, item, stop)
             count += 1
         except (OSError, Unavailable) as exc:
             detail = str(exc) if isinstance(exc, Unavailable) else "Check access and free space."

@@ -14,7 +14,8 @@ _changes = asyncio.Lock()
 
 
 class Engine:
-    def __init__(self, send, unload):
+    def __init__(self, send, unload, profile=None):
+        self.profile = profile
         self.send, self.unload = send, unload
         self.approval = Approval()
         self.mode = None
@@ -61,18 +62,41 @@ class Engine:
             return "Pending: " + "; ".join(names[:20]) if names else "No pending tasks."
         if kind == "unload":
             return await self.unload()
+        if kind == "profile":
+            message = ""
+            if action.value == "normal" and self.mode:
+                message = await self.finish_mode() + " "
+            return message + await self.profile(action.value == "eco")
         if kind == "end_mode":
             return await self.finish_mode()
         if kind == "dnd":
             if self.mode != "focus":
                 raise Unavailable("Only Focus mode may adjust notifications.")
-            if await asyncio.to_thread(controls.setting, controls.BANNERS) == "true":
+            state = await asyncio.to_thread(controls.setting, controls.BANNERS)
+            if state not in {"true", "false"}:
+                raise Unavailable("Cannot verify desktop notification settings.")
+            if state == "true":
                 self.restore_banners = True
-                await asyncio.to_thread(controls.setting, controls.BANNERS, "false")
+                await self.blocking(controls.setting, controls.BANNERS, "false")
             return "Do Not Disturb is enabled."
         handler = RULES[kind].handler
+        if kind == "screenshot":
+            return await handler(action)
         args = (action, step.changes, self.stop) if handler == files.execute else (action,)
-        return await asyncio.to_thread(handler, *args)
+        if step.risk == "low":
+            return await asyncio.to_thread(handler, *args)
+        return await self.blocking(handler, *args)
+
+    async def blocking(self, handler, *args):
+        # A cancelled await cannot interrupt a system call. Keep changes serialized
+        # until the current operation finishes, and stop the remaining steps.
+        task = asyncio.create_task(asyncio.to_thread(handler, *args))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            self.stop.set()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
 
     async def perform(self, text, tasks):
         plan = parse(text)
@@ -85,22 +109,32 @@ class Engine:
             name = plan[0].value
             plan, minutes = mode_plan(name)
         self.stop = Event()
-        steps = await asyncio.to_thread(lambda: [prepare(a) for a in plan])
+        await self.send("automation_processing")
+        if any(a.kind in files.READ | files.WRITE for a in plan):
+            steps = await asyncio.to_thread(lambda: [prepare(a) for a in plan])
+        else:
+            steps = [prepare(a) for a in plan]
+        expires = None
         if name or any(s.risk == "sensitive" for s in steps):
             lines = [f"Start {name} mode" + (f" · {minutes} minutes" if minutes else "")] if name else []
-            await self.approval.ask(self.send, lines + [line for step in steps for line in step.describe()])
+            expires = await self.approval.ask(self.send, lines + [line for step in steps for line in step.describe()])
         reports = []
         try:
-            if name:
+            if name and name not in {"eco", "normal"}:
                 await self.start_mode(name, minutes)
-            for step in steps:
+                reports.append(f"{name.capitalize()} mode started." + (f" Timer: {minutes} minutes." if minutes else ""))
+            for index, step in enumerate(steps):
                 if self.stop.is_set():
                     break
                 try:
                     if step.risk == "low":
                         result = await self.execute(step, tasks)
                     else:
+                        if _changes.locked():
+                            raise Unavailable("Another change is in progress. Try again when it finishes.")
                         async with _changes:
+                            if expires and time.monotonic() >= expires:
+                                raise Unavailable("Approval expired. Request a new review.")
                             result = await self.execute(step, tasks)
                     ok = True
                 except (Unavailable, OSError, ValueError, IndexError, KeyError) as exc:
@@ -109,8 +143,12 @@ class Engine:
                 reports.append(result)
                 await self.send("action_result", label=step.action.describe(), ok=ok, detail=result[:300])
                 if not ok and not name:
-                    if len(steps) > len(reports):
+                    skipped = steps[index + 1:]
+                    if skipped:
                         reports.append("Remaining steps skipped.")
+                        for other in skipped:
+                            await self.send("action_result", label=other.action.describe(), ok=False,
+                                            detail="Skipped after an earlier failure.")
                     break
             return "\n".join(reports)
         except asyncio.CancelledError:

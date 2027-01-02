@@ -32,3 +32,10 @@ test_audio/
 
 # Optional project-local Ollama runtime, model cache and process state
 .runtime/
+
+# Personal desktop state and captures
+screenshots/
+JARVIS-*.png
+action_history.*
+automation_history.*
+backend/config/*.local.json

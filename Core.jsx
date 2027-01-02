@@ -13,7 +13,9 @@ void main(){
  float ripple=sin(p.z*6.+p.x*2.-t)*cos(p.y*5.+t);
  p.y+=.115*wave+.075*ripple+level*.1*sin(p.x*12.+t*6.);
  #ifdef DUST
- float arc=pow(.5+.5*cos(uv.y*48.+t*4.+p.x*2.),6.);
+ float arc=.5+.5*cos(uv.y*48.+t*4.+p.x*2.);
+ arc*=arc;
+ arc=arc*arc*arc;
  p*=1.+stream*arc*.24;
  #endif
  p*=1.+.09*wave+.055*ripple+.08*energy;
@@ -29,16 +31,20 @@ uniform vec3 base,tint;
 void main(){
  vec3 p=normalize(point);
  float front=smoothstep(-.45,.85,p.z);
- float edge=pow(1.-abs(p.z),3.);
  float y=coord.y+.018*sin(point.x*7.+t+point.z*2.);
  float band=.5+.5*sin(y*30.+t+point.x*3.);
- float flow=pow(band,4.);
- float filament=pow(.5+.5*cos(y*410.),9.);
- float light=.045+.47*edge+.24*flow+filament*(.19+.78*flow);
+ float flow=band*band;
+ flow*=flow;
  vec3 col=mix(base,tint,smoothstep(-.75,.5,p.y-p.x*.48+.28*band));
  #ifdef DUST
  gl_FragColor=vec4(col+.23,.17+.55*front+stream*flow*.4);
  #else
+ float edge=1.-abs(p.z);
+ edge=edge*edge*edge;
+ float filament=.5+.5*cos(y*410.);
+ filament=filament*filament*filament;
+ filament=filament*filament*filament;
+ float light=.045+.47*edge+.24*flow+filament*(.19+.78*flow);
  gl_FragColor=vec4(col+vec3(.32,.25,.1)*flow,light*(.4+.8*front+energy*.4));
  #endif
 }`;
@@ -121,8 +127,8 @@ function Core({ paused, pulse, quality, voiceState = "idle", audioLevel }) {
         for (const dust of [false, true]) {
           const geo = new T.SphereGeometry(
             1,
-            dust ? 168 : software ? 44 : 72,
-            dust ? 92 : software ? 32 : 52,
+            dust ? (software ? 100 : 168) : (software ? 32 : 72),
+            dust ? (software ? 52 : 92) : (software ? 20 : 52),
           );
           if (dust) {
             // A coprime stride keeps every prefix spread across both hemispheres.
@@ -156,7 +162,7 @@ function Core({ paused, pulse, quality, voiceState = "idle", audioLevel }) {
           ring.add(orbit);
           scene.add(ring);
           const radius = [1.73, 1.58, 1.3][i];
-          const path = new T.EllipseCurve(0, 0, radius, radius).getPoints(240);
+          const path = new T.EllipseCurve(0, 0, radius, radius).getPoints(software ? 100 : 240);
           orbit.add(
             new T.Line(
               new T.BufferGeometry().setFromPoints(path),
@@ -168,14 +174,14 @@ function Core({ paused, pulse, quality, voiceState = "idle", audioLevel }) {
             ),
           );
           const dot = new T.Mesh(
-            new T.SphereGeometry(0.021, 12, 10),
+            new T.SphereGeometry(0.021, software ? 6 : 12, software ? 4 : 10),
             new T.MeshBasicMaterial({ color: 0xbbfcff }),
           );
           dot.position.x = radius;
           orbit.add(dot);
           rings.push(orbit);
         }
-        let interval = 1000 / 30, width = 0;
+        let interval = 1000 / 30, width = 0, inView = true;
         let id,
           last = 0,
           x = 0,
@@ -196,7 +202,7 @@ function Core({ paused, pulse, quality, voiceState = "idle", audioLevel }) {
           renderer.render(scene, camera);
         }
         function frame(now) {
-          if (stopped || document.hidden || disposed) return;
+          if (stopped || document.hidden || disposed || !inView) return;
           id = requestAnimationFrame(frame);
           if (!width || now - last < interval - 1) return;
           const dt = Math.min(0.1, (now - last) / 1000);
@@ -238,12 +244,12 @@ function Core({ paused, pulse, quality, voiceState = "idle", audioLevel }) {
           const [fps, cap, dpr, count] = profiles[profile] || profiles.Balanced;
           const eco = profile === "Eco";
           interval = 1000 / (software ? (eco ? 6 : 12) : fps);
-          group.children[1].geometry.setDrawRange(0, software ? Math.floor(count * .5) : count);
+          group.children[1].geometry.setDrawRange(0, software ? Math.floor(count * .32) : count);
           rings[2].visible = !eco;
           canvas.dataset.quality = profile;
           width = el.clientWidth;
-          if (!width || document.hidden) return;
-          const size = Math.min(software ? (eco ? 176 : 256) : cap, Math.round(width * Math.min(dpr, devicePixelRatio)));
+          if (!width || document.hidden || !inView) return;
+          const size = Math.min(software ? (eco ? 152 : 224) : cap, Math.round(width * Math.min(dpr, devicePixelRatio)));
           if (canvas.width !== size) renderer.setSize(size, size, false);
           draw();
         }
@@ -260,10 +266,18 @@ function Core({ paused, pulse, quality, voiceState = "idle", audioLevel }) {
           configure();
           resume();
         }
+        // On small screens the orb may scroll entirely out of view.
+        const viewport = new IntersectionObserver(([entry]) => {
+          if (disposed || entry.isIntersecting === inView) return;
+          inView = entry.isIntersecting;
+          visibility();
+        });
+        viewport.observe(el);
         document.addEventListener("visibilitychange", visibility);
         resume();
         clean = () => {
           resize.disconnect();
+          viewport.disconnect();
           cancelAnimationFrame(id);
           el.removeEventListener("pointermove", move);
           document.removeEventListener("visibilitychange", visibility);

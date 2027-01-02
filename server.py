@@ -89,6 +89,10 @@ def prepare():
     from backend.config.settings import settings
     caps = capabilities()
     print(f"{caps['distro']} · {caps['desktop']} / {caps['session']} · {len(caps['apps'])} apps · {caps['audio'] or 'no audio utility'} · {'Eco' if settings.eco else 'Balanced'}")
+    print(f"Defaults · {caps['default_browser'] or 'browser unknown'} / "
+          f"{caps['default_manager'] or 'file manager unknown'} / {caps['default_terminal'] or 'terminal unknown'}")
+    print(f"Brightness: {caps['brightness'] or 'unavailable'} · media: {caps['media'] or 'unavailable'} · "
+          f"screenshot: {'portal detected' if caps['screenshot'] else 'check portal and python3-gi'}")
     Preferences()
     VoiceOptions()
     for package in ("faster_whisper", "piper", "av"):

@@ -35,7 +35,7 @@ import useJarvis from "./useJarvis";
 const Chat = React.lazy(() => import("./Chat"));
 
 const labels = {
-  review: "Waiting for approval…", permission: "Waiting for microphone permission…", listening: "Listening…",
+  acting: "Running local action…", review: "Waiting for approval…", permission: "Waiting for microphone permission…", listening: "Listening…",
   understanding: "Understanding…", thinking: "Thinking…", generating: "Generating…", speaking: "Speaking…",
 };
 function Clock() {
@@ -77,6 +77,8 @@ function App() {
   const { stats, tasks, save, online, ai, phase, busy, voice, speaking, level, messages, run, error } = jarvis;
   const [panel, showPanel] = useState(false);
   const focus = jarvis.mode?.mode === "focus";
+  const quiet = focus || jarvis.mode?.mode === "study";
+  const stopLabel = phase === "acting" || phase === "review" ? "Cancel operation" : "Stop generating";
   const [value, set] = useState("");
   const [settings, showSettings] = useState(false);
   const [expanded, expand] = useState(false);
@@ -172,8 +174,8 @@ function App() {
             Local AI · {jarvis.status}
             {jarvis.model && <span>{jarvis.model}</span>}
           </button>
-          <Core quality={focus || ["thinking","generating"].includes(phase) ? "Eco" : jarvis.quality}
-            paused={paused || expanded || panel || settings || !!jarvis.approval} pulse={jarvis.pulse} voiceState={state} audioLevel={level} />
+          <Core quality={quiet || ["thinking","generating"].includes(phase) ? "Eco" : jarvis.quality}
+            paused={paused || expanded || panel || settings || !!jarvis.approval} pulse={jarvis.pulse} voiceState={state === "acting" ? "understanding" : state} audioLevel={level} />
           {!chat && <>
             <h1>Good {h < 12 ? "morning" : h < 17 ? "afternoon" : "evening"}, <em>Ahsan.</em></h1>
             <p>{ai && !ai.ready ? ai.message : "How can I help you today?"}</p>
@@ -265,7 +267,7 @@ function App() {
             <span>{phase === "listening" ? "Finish" : "Push to talk"}</span>
           </button>
           {busy && phase !== "listening" ?
-            <button type="button" className="stop" title="Stop generating" aria-label="Stop generating" onClick={jarvis.cancel}><Square /></button> :
+            <button type="button" className="stop" title={stopLabel} aria-label={stopLabel} onClick={jarvis.cancel}><Square /></button> :
             <button disabled={!online || busy} title="Run command"><ArrowUp /></button>}
         </form>
         {!expanded && <nav>

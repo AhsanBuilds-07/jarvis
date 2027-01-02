@@ -12,12 +12,14 @@ from backend.ai import ollama_client
 from backend.ai.ai_config import Preferences, effective
 from backend.config.settings import ROOT, settings
 from backend.session import Session
+from backend.automation.permissions import same_user
 from backend.system_metrics import metrics
 from backend.voice.voice_service import VoiceService
 
 DIST = ROOT / "dist"
 LOCAL_HOSTS = {"127.0.0.1:8765", "localhost:8765"}
 voice_service = VoiceService()
+connections = asyncio.Semaphore(8)
 
 
 @asynccontextmanager
@@ -73,14 +75,20 @@ async def ai_status():
 async def events(websocket: WebSocket) -> None:
     origin = websocket.headers.get("origin")
     host = websocket.headers.get("host")
-    if host not in LOCAL_HOSTS or origin != f"http://{host}":
+    if (host not in LOCAL_HOSTS or origin != f"http://{host}"
+            or len(websocket.headers.getlist("origin")) != 1 or len(websocket.headers.getlist("host")) != 1
+            or connections.locked()):
         await websocket.close(code=1008)
         return
-    await websocket.accept()
-    try:
-        await Session(websocket, voice_service).run()
-    except (WebSocketDisconnect, OSError):
-        pass
+    async with connections:
+        if not await asyncio.to_thread(same_user, websocket.client):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        try:
+            await Session(websocket, voice_service).run()
+        except (WebSocketDisconnect, OSError):
+            pass
 
 
 if DIST.is_dir():

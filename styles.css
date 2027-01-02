@@ -834,3 +834,49 @@ main.focus article { grid-column: 2; }
   .top { gap: 4px; }
   .quick { grid-template-columns: repeat(2,1fr); }
 }
+
+/* Compact local controls, with desktop diagnostics closed by default. */
+.automation {
+  width: min(570px, 96vw);
+  background:
+    radial-gradient(ellipse at 100% 15%, #43368630, transparent 48%),
+    radial-gradient(ellipse at 0 0, #14568247, transparent 50%), #081326;
+}
+.automation .chat-head > svg { fill: #6feaff36; width: 22px; height: 22px; }
+.automation .settings-title { font-size: 11px; }
+.device-line, .device-line span, .command-strip, .device-details summary, .approval-time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.device-line { margin-top: 16px; gap: 16px; flex-wrap: wrap; }
+.device-line span { color: #a4c9e7; font: 12px var(--mono); }
+.device-line svg, .command-strip svg { width: 15px; height: 15px; }
+.readings { margin: 10px 0 14px; }
+.readings > div { border: 1px solid var(--line); min-width: 0; }
+.readings > div:nth-child(2) svg { color: #bcadff; }
+.readings > div:last-child svg { color: #79edc5; }
+.command-strip { flex-wrap: wrap; margin-top: 12px; }
+.command-strip button { padding: 6px 9px; background: #10304c80; font-size: 12px; gap: 6px; }
+.automation .quick button { min-height: 58px; background: linear-gradient(140deg, #133653ad, #101f39a8); }
+.automation .quick button:nth-child(-n+4) svg { color: #bcafff; }
+.automation button:focus-visible, .review button:focus-visible { outline-offset: 2px; }
+.device-details { border-block: 1px solid var(--line); padding: 12px 0; margin-top: 14px; }
+.device-details summary { cursor: pointer; font-size: 13px; color: #b9d9fa; }
+.device-details summary svg:last-child { margin-left: auto; }
+.device-details[open] summary svg:last-child { transform: rotate(180deg); }
+.device-details dl { font-size: 13px; }
+.device-details dl div { display: flex; justify-content: space-between; gap: 12px; margin: 7px 0; }
+.device-details dd { margin: 0; color: var(--ice); overflow-wrap: anywhere; }
+.review small svg { color: #7ee6ff; }
+.review p { max-width: 100%; }
+.review ol { background: #050f2099; border-radius: 12px; padding: 12px 12px 12px 34px; }
+.review li::marker { color: var(--ice); font: 13px var(--mono); }
+.review .approval-time { font: 12px var(--mono); color: #bfd3ed; }
+.approval-time svg { width: 16px; }
+.review progress { width: 100%; height: 5px; accent-color: #70eaff; }
+@media (max-width: 520px) {
+  .device-line { gap: 8px; }
+  .device-line span { font-size: 11px; gap: 4px; }
+  .command-strip { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+}

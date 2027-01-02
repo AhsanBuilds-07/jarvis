@@ -63,6 +63,9 @@ try {
   await page.waitForSelector(".automation .level");
   assert.equal(await page.locator(".automation input[type=range]").count(), 2);
   await page.screenshot({ path: "/tmp/jarvis-controls.png" });
+  await page.locator(".device-details summary").click();
+  await page.getByText("File manager", { exact: true }).last().waitFor();
+  await page.locator(".device-details summary").click();
   await page.getByRole("button", { name: "Eco · 15" }).click();
   await page.waitForSelector('.core[data-quality="Eco"]');
   await page.waitForSelector(".tag .online");
@@ -119,6 +122,18 @@ try {
     });
     await page.waitForFunction(n => window.draws > n, hidden);
   }
+  await type("Jarvis eco mode chalu karo");
+  await page.getByText("Start eco mode", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Confirm action" }).click();
+  await page.waitForSelector('.core[data-quality="Eco"]');
+  await page.getByText("Eco mode enabled.", {exact:true}).waitFor();
+  await type("Return to normal mode");
+  await page.getByText("Start normal mode", {exact:true}).waitFor();
+  await page.getByRole("button", { name: "Confirm action" }).click();
+  await page.waitForSelector('.core[data-quality="Balanced"]');
+  await page.getByTitle("Run command").waitFor();
+  await click("Clear chat");
+  await page.locator(".conversation").waitFor({state:"detached"});
   await click("Pause animation");
   await click("Resume animation");
   await type("Add a task to learn PostgreSQL.");

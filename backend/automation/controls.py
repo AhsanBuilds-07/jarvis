@@ -1,4 +1,5 @@
 """Desktop controls use short-lived, fixed-argument tools with readback."""
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -18,9 +19,24 @@ PULSE = "@DEFAULT_SINK@"
 BANNERS = ("org.gnome.desktop.notifications", "show-banners")
 THEME = ("org.gnome.desktop.interface", "color-scheme")
 TOOLS = ("wpctl", "pactl", "brightnessctl", "gsettings", "busctl", "nmcli", "gio", "loginctl",
-         "systemctl", "gapplication", "wmctrl", "xdg-open", "git", "playerctl", "gnome-screenshot")
+         "systemctl", "gapplication", "wmctrl", "xdg-open", "git", "playerctl", "xdg-mime", "python3")
 
 
+def default_handler(mime):
+    try:
+        if executable("gio"):
+            line = run("gio", "mime", mime, timeout=1).splitlines()[0]
+            match = re.search(r" ([a-zA-Z0-9_.+-]+)\.desktop$", line)
+            if match:
+                return match[1]
+        if executable("xdg-mime"):
+            return run("xdg-mime", "query", "default", mime, timeout=1).removesuffix(".desktop") or None
+    except (IndexError, Unavailable):
+        pass
+    return None
+
+
+@lru_cache(maxsize=1)
 def capabilities():
     try:
         distro = platform.freedesktop_os_release().get("PRETTY_NAME")
@@ -30,7 +46,15 @@ def capabilities():
     audio = "PipeWire / WirePlumber" if "wpctl" in tools else "PulseAudio compatible" if "pactl" in tools else None
     brightness = "GNOME" if "gnome" in DESKTOP.lower() and "busctl" in tools else (
         "brightnessctl" if "brightnessctl" in tools and any(Path("/sys/class/backlight").glob("*")) else None)
-    return dict(distro=distro, desktop=DESKTOP, session=SESSION, tools=tools, audio=audio, brightness=brightness,
+    terminal = executable("x-terminal-emulator")
+    portal = any(Path("/usr/share/xdg-desktop-portal/portals").glob("*.portal"))
+    screenshot = bool(portal and Path("/usr/bin/python3").is_file() and Path("/usr/lib/python3/dist-packages/gi").is_dir())
+    return dict(default_browser=default_handler("x-scheme-handler/https"),
+                default_manager=default_handler("inode/directory"),
+                default_terminal=Path(terminal).resolve().name if terminal else None,
+                screenshot=screenshot, battery=any(Path("/sys/class/power_supply").glob("BAT*/capacity")),
+                media="playerctl" if "playerctl" in tools else "MPRIS" if "busctl" in tools else None,
+                distro=distro, desktop=DESKTOP, session=SESSION, tools=tools, audio=audio, brightness=brightness,
                 apps=list(BINARIES), browsers=[n for n in ("Firefox","Chrome","Chromium") if n in BINARIES],
                 terminals=[name for name in ("gnome-terminal", "kgx", "konsole", "xfce4-terminal", "x-terminal-emulator")
                            if executable(name)])
@@ -41,8 +65,9 @@ def get_audio():
         try:
             text = run("wpctl", "get-volume", SINK)
             percent = round(100 * float(text.split()[1]))
-            return percent, "MUTED" in text, "wpctl"
-        except (Unavailable, IndexError, ValueError):
+            if percent >= 0:
+                return percent, "MUTED" in text, "wpctl"
+        except (Unavailable, IndexError, ValueError, OverflowError):
             pass
     if executable("pactl"):
         match = re.search(r"(\d+)%", run("pactl", "get-sink-volume", PULSE))
@@ -57,7 +82,7 @@ def get_light():
             value = int(run("busctl", "--user", "get-property", *POWER).split()[-1])
             if 0 <= value <= 100:
                 return value, "gnome"
-        except (Unavailable, IndexError, ValueError):
+        except (Unavailable, IndexError, ValueError, OverflowError):
             pass
     if executable("brightnessctl"):
         current = int(run("brightnessctl", "-c", "backlight", "get"))
@@ -117,6 +142,11 @@ def adjust(action):
     if not audio and value != "get" and state[0] == current and int(value) != current:
         time.sleep(.12)
         state = read()
+    if value in ("mute", "unmute"):
+        if state[1] != (value == "mute"):
+            raise Unavailable("Mute change could not be verified. Check the default audio device.")
+    elif value != "get" and abs(state[0] - int(value)) > 1:
+        raise Unavailable(f"Requested {value}%. Actual {action.kind} is {state[0]}%.")
     return f"{action.kind.capitalize()} is {state[0]}%" + (" (muted)." if audio and state[1] else ".")
 
 
@@ -138,9 +168,18 @@ def theme(action):
 
 def media(action):
     if executable("playerctl"):
+        try:
+            run("playerctl", "status")
+        except Unavailable:
+            raise Unavailable("No active media player. Open a supported player first.") from None
         if action.value != "status":
             run("playerctl", action.value.lower())
-        return "Player: " + run("playerctl", "status") + " · " + run("playerctl", "metadata", "--format", "{{title}}")[:160]
+        status = run("playerctl", "status")
+        try:
+            title = run("playerctl", "metadata", "--format", "{{title}}")[:160]
+        except Unavailable:
+            title = ""
+        return f"Player: {status}" + (f" · {title}" if title else "")
     names = run("busctl", "--user", "--no-legend", "--no-pager", "list")
     services = [line.split()[0] for line in names.splitlines()
                 if re.match(r"^org\.mpris\.MediaPlayer2\.[\w.-]+ +[0-9]", line)]

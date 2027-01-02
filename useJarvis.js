@@ -27,6 +27,7 @@ export default function useJarvis() {
   const [pulse, trigger] = useState(0);
   const [quality, setQuality] = useState("Balanced");
   const selected = useRef();
+  const normalQuality = useRef("Balanced");
   const [capabilities, setCapabilities] = useState({});
   const [controls, setControls] = useState(null);
   const [approval, setApproval] = useState(null);
@@ -91,11 +92,15 @@ export default function useJarvis() {
       setAI(null);
       send({ type: "quality", eco, options: preferences.current.options || undefined });
     }
+    if (!eco) normalQuality.current = value;
     selected.current = value;
     setQuality(value);
   }
   function decide(approve) {
-    if (approval) send({ type: "confirm_action", token: approval.token, approve });
+    if (approval) {
+      send({ type: "confirm_action", token: approval.token, approve });
+      setPhase("acting");
+    }
     setApproval(null);
   }
   function requestControls() {
@@ -115,13 +120,19 @@ export default function useJarvis() {
         send({ type: "quality", eco: selected.current === "Eco", options: preferences.current.options || undefined });
       return;
     }
+    if (type === "profile") {
+      selected.current = event.eco ? "Eco" : normalQuality.current;
+      setQuality(selected.current);
+      setAI(null);
+      return;
+    }
     if (type === "controls") return setControls(data);
     if (type === "mode_state") {
       setMode(event.mode ? event : null);
       if (event.message) remember({ label: "Timer", detail: event.message, ok: true });
       return;
     }
-    if (type === "action_result") return remember(event);
+    if (type === "action_result") return event.id === current.current && remember(event);
     if (type === "ai_unload_result") return setModelNotice(event.message);
     if (type === "metrics") return setStats(data);
     if (type === "voice_status") return setWake(data.wake_word_reason);
@@ -143,6 +154,9 @@ export default function useJarvis() {
     }
     if (event.id != null && event.id !== current.current) return;
     switch (type) {
+      case "automation_processing":
+        setPhase("acting");
+        break;
       case "confirmation_required":
         setApproval({ ...event, deadline: Date.now() + event.seconds * 1000 });
         setPhase("review");
@@ -261,6 +275,7 @@ export default function useJarvis() {
     const control = command.toLowerCase().replace(/^(?:hey )?jarvis[ ,]+/, "")
       .replace(/^(?:please |can you |could you |would you )+/, "").replace(/[.!?।]+$/, "");
     if (/^(stop speaking|stop talking|mute|chup ho jao|be quiet|(?:bolna )?band karo|चुप हो जाओ)$/.test(control)) return silence();
+    if (approval && /^cancel (shutdown|restart|suspend)$/.test(control)) return decide(false);
     if (/^(stop|stop generating|cancel generation|stop generation|cancel(?: operation| (?:pending )?power action)?|रुको)$/.test(control)) return cancel();
     if (/^(clear|clear chat|new chat)$/.test(control)) return reset(control === "new chat" ? "new_chat" : "clear_chat");
     if (pending.current) return;

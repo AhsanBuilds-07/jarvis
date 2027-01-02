@@ -40,12 +40,14 @@ RULES = {
     "volume": Rule("normal", controls.adjust),
     "brightness": Rule("normal", controls.adjust),
     "screenshot": Rule("normal", screen.screenshot),
-    "latest": Rule("low", screen.screenshot),
+    "latest": Rule("low", screen.latest),
     "git_status": Rule("low", git_status),
+    "cancel_power": Rule("low", lambda _: "No pending JARVIS power confirmation in this tab."),
     "health": Rule("low", lambda _: "JARVIS is running. This request reached the local backend."),
     "tasks": Rule("low", None),
     "unload": Rule("normal", None),
     "end_mode": Rule("normal", None),
+    "profile": Rule("normal", None, {"eco", "normal"}),
     "dnd": Rule("sensitive", None),
     **{k: Rule("low", files.execute) for k in files.READ},
     **{k: Rule("normal" if k in {"folder","text_file","copy"} else "sensitive", files.execute)
@@ -64,6 +66,9 @@ class Step:
         if self.action.kind == "power":
             title = {"reboot":"Restart this laptop", "suspend":"Suspend this laptop",
                      "poweroff":"Shut down this laptop", "lock":"Lock this screen"}[self.action.value]
+        elif self.action.kind == "profile":
+            title = ("Reduce rendering and monitoring, use 1.7B, release the idle chat model"
+                     if self.action.value == "eco" else "End the active mode and restore normal performance")
         elif self.action.kind == "dnd":
             title = "Enable Do Not Disturb until Focus ends"
         elif self.action.kind == "close_app":
@@ -72,7 +77,8 @@ class Step:
 
 
 def prepare(action):
-    if not isinstance(action, Action) or action.kind not in RULES:
+    if (not isinstance(action, Action) or not isinstance(action.kind, str) or action.kind not in RULES
+            or not all(isinstance(s, str) and len(s) <= 1000 and s.isprintable() for s in (action.value, action.target))):
         raise Unavailable("Unregistered desktop operation.")
     rule = RULES[action.kind]
     if rule.choices is not None and action.value not in rule.choices:
@@ -106,6 +112,12 @@ def mode_plan(name):
     if (type(minutes) is not int or not 0 <= minutes <= 180 or
             not isinstance(steps, list) or not 1 <= len(steps) <= 5):
         raise Unavailable("Use at most five mode steps and a timer of up to 180 minutes.")
+    if name in {"eco", "normal"}:
+        if steps != [["profile", name]] or minutes:
+            raise Unavailable("Performance modes only accept their matching profile.")
+        return (Action("profile", name),), 0
+    if name == "focus" and not minutes:
+        raise Unavailable("Focus needs a nonzero timer to restore notifications.")
     plan = []
     for item in steps:
         if (not isinstance(item, list) or not 1 <= len(item) <= 2

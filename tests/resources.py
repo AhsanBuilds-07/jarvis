@@ -38,7 +38,8 @@ def backend():
         def loaded():
             return [item["name"] for item in http.get("http://127.0.0.1:11434/api/ps").json()["models"]]
         if daemon:
-            print("Ollama resident models at start", loaded())
+            initial = loaded()
+            print("Ollama resident models at start", initial)
         time.sleep(1)
         start = time.monotonic()
         before = sample(pid)
@@ -68,7 +69,32 @@ def backend():
         time.sleep(2)
         print("settled RSS MiB", sample(pid)[1])
         if daemon:
-            print("Ollama resident models at end", loaded())
+            final = loaded()
+            print("Ollama resident models at end", final)
+            assert set(final) <= set(initial), "Unexpected model load during deterministic requests"
+
+
+def automation():
+    """Incremental in-process RSS over the core imports, without launching desktop programs."""
+    from backend.system_metrics import metrics
+    from backend.ai import ai_service
+    from backend.voice import voice_service
+    from fastapi import FastAPI
+    pid = os.getpid()
+    before = sample(pid)
+    from backend.automation.command_router import parse
+    from backend.automation.registry import prepare, RULES
+    print("RSS MiB before / after automation imports", before[1], sample(pid)[1])
+    metrics()
+    first = sample(pid)
+    start = time.monotonic()
+    for _ in range(1000):
+        action, = parse("Show battery percentage")
+        step = prepare(action)
+        RULES[step.action.kind].handler(action)
+    elapsed = time.monotonic() - start
+    cpu("1000 battery actions", pid, first, elapsed)
+    print("Mean cached dispatch ms", round(elapsed, 4))
 
 
 def voice_cycle():
@@ -131,7 +157,9 @@ def voice():
 
 
 if __name__ == "__main__":
-    if "--voice-cycle" in sys.argv:
+    if "--automation" in sys.argv:
+        automation()
+    elif "--voice-cycle" in sys.argv:
         voice_cycle()
     elif "--piper" in sys.argv or "--whisper" in sys.argv:
         voice()

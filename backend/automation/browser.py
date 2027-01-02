@@ -1,4 +1,4 @@
-"""Explicit HTTPS bookmarks and search providers only."""
+"""Explicit HTTP(S) bookmarks and search providers only."""
 import re
 from urllib.parse import urlencode, urlsplit
 
@@ -20,12 +20,18 @@ def url(action):
     if isinstance(address, str) and not re.search(r"[\s\\\x00-\x1f]", address):
         try:
             parsed = urlsplit(address)
-            if (parsed.scheme == "https" and parsed.hostname and parsed.port in (None, 443)
-                    and parsed.username is None and re.fullmatch(r"[a-zA-Z0-9.-]+", parsed.hostname)):
+            ports = {"http": 80, "https": 443}
+            host = parsed.hostname or ""
+            labels = host.rstrip(".").split(".")
+            if (parsed.scheme in ports and parsed.port in (None, ports[parsed.scheme])
+                    and parsed.username is None and len(labels) >= 2 and labels[-1].isalpha()
+                    and labels[-1].lower() not in {"localhost", "local"}
+                    and all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+                            for label in labels)):
                 return address
         except ValueError:
             pass
-    raise Unavailable("Choose a configured HTTPS bookmark or a short Google or YouTube query.")
+    raise Unavailable("Choose a configured HTTP(S) bookmark or a short Google or YouTube query.")
 
 
 def browse(action):

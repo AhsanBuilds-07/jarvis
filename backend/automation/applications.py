@@ -10,8 +10,37 @@ import time
 from backend.config.settings import ROOT
 from .common import Unavailable, config, executable, run
 
-APPS = config("applications")
-ALIASES = {}
+# JSON may select a known launcher and add aliases. It cannot introduce a
+# program, flags, a path, or turn a benign label into a different application.
+LAUNCHERS = {
+    "VS Code": ("code", "code-insiders"), "Chrome": ("google-chrome", "google-chrome-stable"),
+    "Chromium": ("chromium", "chromium-browser"), "Firefox": ("firefox",),
+    "Terminal": ("gnome-terminal", "kgx", "konsole", "x-terminal-emulator", "xfce4-terminal"),
+    "File Manager": ("nautilus", "dolphin", "thunar", "nemo"),
+    "Calculator": ("gnome-calculator", "kcalc", "galculator"),
+    "Text Editor": ("gnome-text-editor", "gedit", "kate", "mousepad"),
+    "LibreOffice": ("libreoffice",), "Spotify": ("spotify",), "VLC": ("vlc",),
+    "Postman": ("postman",), "pgAdmin": ("pgadmin4", "pgadmin"), "StarUML": ("staruml",),
+    "Cursor": ("cursor",), "System Monitor": ("gnome-system-monitor", "plasma-systemmonitor"),
+}
+
+
+def approved_apps(entries):
+    approved = {}
+    for label, entry in entries.items():
+        if label not in LAUNCHERS or not isinstance(entry, list) or len(entry) != 2:
+            continue
+        programs, aliases = entry
+        if (not isinstance(programs, list) or not isinstance(aliases, list)
+                or not all(p in LAUNCHERS[label] for p in programs)
+                or not all(isinstance(a, str) and 0 < len(a) <= 60 for a in aliases)):
+            continue
+        approved[label] = (programs, aliases)
+    return approved
+
+
+APPS = approved_apps(config("applications"))
+ALIASES = {label.casefold(): label for label in APPS}
 BINARIES = {}
 _recent = {}
 _lock = Lock()
@@ -25,16 +54,18 @@ GAPP = {"Calculator": "org.gnome.Calculator", "Text Editor": "org.gnome.TextEdit
 def discover():
     for label, (programs, aliases) in APPS.items():
         for alias in [label, *aliases]:
-            ALIASES[alias.casefold()] = label
+            ALIASES.setdefault(alias.casefold(), label)
         name = next((p for p in programs if executable(p)), None)
         if name:
             BINARIES[label] = executable(name)
     pgadmin = Path("/usr/pgadmin4/bin/pgadmin4")
-    if pgadmin.is_file() and os.access(pgadmin, os.X_OK):
+    if "pgAdmin" in APPS and pgadmin.is_file() and os.access(pgadmin, os.X_OK):
         BINARIES["pgAdmin"] = str(pgadmin)
     # Localized labels may alias known apps. Never evaluate Exec or read
     # executable paths from .desktop files, Downloads or search results.
     for app, ident in GAPP.items():
+        if app not in APPS:
+            continue
         ini = ConfigParser(interpolation=None, strict=False)
         try:
             ini.read(f"/usr/share/applications/{ident}.desktop", encoding="utf-8")
@@ -82,7 +113,7 @@ def launch(action):
             return f"{label} is already running."
         args = [program]
         if action.kind == "project_code":
-            args.extend(["--reuse-window", str(ROOT)])
+            args.append(str(ROOT))
         elif action.kind == "project_terminal":
             if program.endswith("gnome-terminal"):
                 args.append("--working-directory=" + str(ROOT))

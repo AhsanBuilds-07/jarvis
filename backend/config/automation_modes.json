@@ -1,4 +1,6 @@
 {
+  "eco": {"steps": [["profile", "eco"]]},
+  "normal": {"steps": [["profile", "normal"]]},
   "study": {"minutes": 45, "steps": [["open_path", "Documents"], ["bookmark", "leetcode"], ["open_app", "Text Editor"], ["tasks"]]},
   "coding": {"steps": [["project_code"], ["open_path", "Jarvis"], ["project_terminal"], ["bookmark", "github"], ["tasks"]]},
   "development": {"steps": [["open_path", "Jarvis"], ["project_code"], ["bookmark", "jarvis repository"], ["git_status"], ["health"]]},

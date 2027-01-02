@@ -1,8 +1,5 @@
 """Per-WebSocket state. Receiving, metrics and generation progress independently."""
 import asyncio
-from backend.automation.common import Unavailable
-from backend.automation.engine import Engine
-from backend.automation.controls import capabilities, sliders
 from time import perf_counter
 from typing import Literal
 
@@ -15,6 +12,9 @@ from backend.ai.ai_service import AIService
 from backend.ai.conversation import Conversation
 from backend.ai.intent_router import route
 from backend.ai.ollama_client import AIError
+from backend.automation.common import Unavailable
+from backend.automation.engine import Engine
+from backend.automation.controls import capabilities, sliders
 from backend.commands.command_handler import CommandHandler
 from backend.config.settings import settings
 from backend.system_metrics import metrics
@@ -53,12 +53,14 @@ class Session:
         self.history = Conversation()
         self.eco = settings.eco
         self.hidden = False
-        self.options = effective(Preferences(), self.eco)
+        self.preferred = Preferences()
+        self.options = effective(self.preferred, self.eco)
+        self.last_generated = None
         self.model = self.options.model
         self.last_id = 0
         self.expiry = None
         self.unloading = None
-        self.engine = Engine(self.reply, self.unload)
+        self.engine = Engine(self.reply, self.unload, self.set_profile)
         self.redraw = asyncio.Event()
         self.controls = None
         self.active = None
@@ -72,7 +74,35 @@ class Session:
             await self.socket.send_json({"type": kind, **fields})
 
     async def reply(self, kind, **fields):
+        if kind == "mode_state":
+            self.redraw.set()
+        if kind == "ai_response_complete":
+            self.last_generated = fields["timing"]["model"]
         await self.send(kind, id=self.current_id, **fields)
+
+    def select(self, options):
+        self.preferred = options
+        self.options = effective(options, self.eco)
+        self.model = self.options.model
+
+    async def set_profile(self, eco):
+        self.eco = eco
+        self.select(self.preferred)
+        self.redraw.set()
+        self.refresh.set()
+        await self.send("profile", eco=eco)
+        message = "Eco mode enabled." if eco else "Normal performance restored."
+        if eco and self.last_generated:
+            # Only consider a model actually used by this tab. Never warm one.
+            if brain.busy.locked():
+                return message + " Model busy. Its existing idle timeout still applies."
+            async with brain.busy:
+                try:
+                    message += " " + await ollama_client.unload(self.last_generated)
+                    self.last_generated = None
+                except AIError as exc:
+                    message += " " + str(exc)
+        return message
 
     async def unload(self, options=None):
         if brain.busy.locked():
@@ -83,7 +113,11 @@ class Session:
             if not state["ready"]:
                 raise AIError(state["message"])
             model = options.model if options.thinking else state.get("direct_model", options.model)
-            return await ollama_client.unload(model)
+            message = await ollama_client.unload(model)
+            if self.last_generated == model:
+                self.last_generated = None
+            self.refresh.set()
+            return message
 
     async def request_unload(self, options):
         try:
@@ -100,7 +134,8 @@ class Session:
         while True:
             self.redraw.clear()
             await self.send("metrics", data=await asyncio.to_thread(metrics))
-            delay = 45 if self.hidden else 10 if self.eco else 4
+            light = self.eco or self.engine.mode in {"study", "focus"}
+            delay = 45 if self.hidden else 10 if light else 4
             try:
                 async with asyncio.timeout(delay):
                     await self.redraw.wait()
@@ -226,9 +261,11 @@ class Session:
                     self.refresh.set()
             return
         if kind == "quality":
-            self.eco = req.eco
-            self.redraw.set()
-            kind = "ai_status"
+            self.preferred = req.options
+            message = await self.set_profile(req.eco)
+            if req.eco:
+                await self.send("ai_unload_result", message=message)
+            return
         if kind == "controls_status":
             if not self.controls or self.controls.done():
                 self.controls = asyncio.create_task(self.panel())
@@ -237,16 +274,19 @@ class Session:
             await self.send("voice_status", data=self.voice.status())
             return
         if kind in {"ai_status", "ai_unload"}:
-            self.options = effective(req.options, self.eco)
-            self.model = self.options.model
+            self.select(req.options)
             if kind == "ai_status":
                 self.refresh.set()
             elif not self.unloading or self.unloading.done():
                 self.unloading = asyncio.create_task(self.request_unload(self.options))
             return
         control = route(req.command).command if kind == "command" else ""
-        if kind == "command" and req.command.lower().strip(" .!") in {"cancel", "cancel operation", "cancel power action", "cancel pending power action"}:
-            control = "cancel"
+        if kind == "command":
+            text = req.command.lower().strip(" .!?")
+            if text in {"cancel", "cancel operation", "cancel power action", "cancel pending power action"}:
+                control = "cancel"
+            if text in {"cancel shutdown", "cancel restart", "cancel suspend"} and self.engine.approval.pending:
+                control = "cancel"
         if kind == "speaking_stopped" or control == "stop_speaking":
             await self.silence()
             await self.reply("speaking_stopped")
@@ -281,8 +321,7 @@ class Session:
         else:
             await self.silence()
             self.current_id = req.id
-            self.options = effective(req.options, self.eco)
-            self.model = self.options.model
+            self.select(req.options)
             self.speech = SpeechQueue(self.voice, req.voice_options, self.reply)
             if kind == "audio_start":
                 self.capture = (req, AudioManager())
@@ -295,7 +334,7 @@ class Session:
         self.active = asyncio.create_task(self.respond(req, audio))
 
     async def run(self):
-        await self.send("connected", message="Live link online", capabilities=capabilities(), eco=self.eco)
+        await self.send("connected", message="Live link online", capabilities=await asyncio.to_thread(capabilities), eco=self.eco)
         await self.send("voice_status", data=self.voice.status())
         workers = [asyncio.create_task(self.monitor()), asyncio.create_task(self.check_ai())]
         try:
