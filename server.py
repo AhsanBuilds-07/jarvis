@@ -93,6 +93,8 @@ def prepare():
           f"{caps['default_manager'] or 'file manager unknown'} / {caps['default_terminal'] or 'terminal unknown'}")
     print(f"Brightness: {caps['brightness'] or 'unavailable'} · media: {caps['media'] or 'unavailable'} · "
           f"screenshot: {'portal detected' if caps['screenshot'] else 'check portal and python3-gi'}")
+    consent = (RUNTIME / "hands-free.json").is_file() and os.getenv("JARVIS_TEST_NO_CAPTURE") != "1"
+    print("Hands-free · " + ("restoring approved input after lock check" if consent else "off · choose Voice to opt in"))
     Preferences()
     VoiceOptions()
     for package in ("faster_whisper", "piper", "av"):

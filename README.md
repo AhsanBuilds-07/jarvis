@@ -1,6 +1,6 @@
-# JARVIS • Phase 6
+# JARVIS • Phase 6.5
 
-A Linux desktop assistant for Ahsan. The React dashboard combines a Three.js core, live Linux usage, browser-local tasks, push-to-talk, a local Ollama chat and approved Linux laptop controls. FastAPI serves everything on **http://127.0.0.1:8765**. There is no paid API, remote inference provider, shell tool or permanent conversation store.
+A Linux desktop assistant for Ahsan. The React dashboard combines a Three.js core, live Linux usage, browser-local tasks, opt-in background voice, push-to-talk, a local Ollama chat and approved Linux laptop controls. FastAPI serves everything on **http://127.0.0.1:8765**. There is no paid API, remote inference provider, shell tool or permanent conversation store.
 
 ## Start an existing installation
 
@@ -71,14 +71,78 @@ Fresh installs use `qwen3:1.7b` with 2048 context tokens. Existing `.env` files 
 - The dashboard shows available RAM and warns below 1536 MiB. **Unload model** checks the selected model in Ollama first. It refuses during JARVIS generation. If using a shared Ollama service, unloading that tag can affect its warm cache in other apps. JARVIS never stops shared services. No automatic swapping or system-level tuning is applied.
 - Status reads check tags, capabilities and resident models on demand, after generation, around expiry and every two minutes in a visible tab. Use **Refresh models** for changes made elsewhere. Linux readings share a short cache and refresh every 4 seconds, every 10 in Eco, Study or Focus or every 45 in a hidden tab.
 
-## Voice
+## Hands-free voice
+
+### One-time setup
+
+After the Python and Node installation above, run the following from the checkout in your logged-in desktop session.
+
+```bash
+.venv/bin/python -m pip install -r requirements.txt
+./setup_voice.sh
+./setup_voice.sh --check
+./start.sh --eco
+```
+
+Setup checks the virtual environment and fetches missing model files into ignored `models/`. It leaves `.env` intact. The offline check verifies the complete ONNX wake pipeline, Silero, multilingual Whisper, both Piper voices, native tools, GTK, the desktop lock API and device names. Neither operation opens a microphone. CPU ONNX Runtime runs the official openWakeWord **Hey Jarvis v0.1** model, embedding network and mel spectrogram directly. No TFLite runtime is required. Downloads use official sources with pinned SHA-256 digests for wake and Piper assets. Review [openWakeWord terms](https://github.com/dscripka/openWakeWord#license), the [Hindi Pratham card](https://huggingface.co/rhasspy/piper-voices/blob/main/hi/hi_IN/pratham/medium/MODEL_CARD), [English Lessac card](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/lessac/medium/MODEL_CARD) and [licenses](LICENSES.txt). The wake models and Hindi training data have noncommercial share-alike terms.
+
+The tested environment is Ubuntu GNOME Wayland, Python 3.12 and PipeWire with PulseAudio compatibility. The Ubuntu packages for missing tools are `pulseaudio-utils` (parec, pacat, pactl), `python3-gi`, `gir1.2-gtk-3.0` and `systemd` (busctl). A GNOME or freedesktop ScreenSaver session bus service is required. Keep your existing audio stack. The browser uses its own permission for manual push-to-talk.
+
+1. Open **http://127.0.0.1:8765**. Select **Voice** or type “Enable hands-free mode”. Select the system default or one connected input. Output monitors are excluded.
+2. Select **Enable hands-free mode**, read the disclosure, then **Allow background microphone** within 35 seconds. This opts in for future JARVIS launches. The ignored `.runtime/hands-free.json` stores consent and input selection. An old `JARVIS_WAKE_WORD` flag cannot grant access.
+3. Wait for **Mic on · Standby** in the desktop window. Say **Hey Jarvis**, wait for the short acknowledgement and speak. Or say **Hey Jarvis, what time is it?** in one sentence. Speak again within 12 seconds of a reply. Only the complete wake phrase is supported in standby. “Jarvis” alone can prefix a follow-up.
+4. **Stop** interrupts a turn. **Mic off** or **Disable hands-free mode** revokes permission. Closing the native microphone window also revokes it. Say “Disable hands-free mode” during an awake turn to turn it off. “Thank you Jarvis”, “Bas Jarvis”, “That's all” and “Go to sleep” return to wake-word standby with the microphone still active.
+5. Closing the browser leaves the server and native assistant running. **./stop.sh** stops the verified server, indicator, capture and playback. Explicit permission survives an ordinary stop. To revoke it with the server stopped, remove just the consent file above. Refresh an existing dashboard after a server upgrade.
+
+Login startup is optional and separate. Run `.venv/bin/python scripts/voice_autostart.py enable` only if you want an XDG user login entry for this checkout in Eco mode. Use `disable` with the same script to remove that entry. No system startup settings are changed by setup.
+
+### What you can say
+
+| Goal | Example |
+| --- | --- |
+| Launch and follow up | “Hey Jarvis, open Chrome” → “YouTube bhi kholo” → “Usme Python tutorial search karo” |
+| Adjust and refine | “Volume 40 percent karo” → “Aur thoda badhao” → “Wapas pehle wala karo” |
+| Applications | “Jarvis VS Code kholo”, “वी एस कोड खोलो”, “Mujhe Chrome chahiye”, “Open Chrome and VS Code” |
+| Display and files | “Brightness thodi kam karo”, “Downloads folder kholo”, “Find my Python PDF” |
+| Productivity | “Start coding mode”, “Set a timer for 25 minutes”, “Cancel timer”, “Add a task to complete my assignment”, “What are my pending tasks?” |
+| Conversation | “Kaise ho?”, “Python decorators samjhao” → “Isko aur simple language mein samjhao” |
+| Control | “Stop”, “Wait”, “Jarvis stop”, “Bas”, “Ruk jao”, “Chup ho jao” |
+
+### Background operation and privacy
+
+- One native runtime belongs to FastAPI. Tabs only subscribe to its state. It handles 16 kHz mono PCM through PipeWire/PulseAudio, bounded pre-roll, an 80 ms wake detector, streaming Silero VAD, local CPU INT8 transcription and native Piper playback. It discards background audio in memory. No continuous Whisper or AI inference runs in standby. The active prompt, latest response and levels are visible to same-user dashboard tabs. There is no saved voice transcript or raw audio archive.
+- A GTK microphone window must remain operational. Its loss or missed heartbeat stops capture. Desktop locking pauses the stream, discards pending input and cancels the current turn. Unavailable lock status blocks sensitive actions. The runtime retries a lost input and follows default device changes. **Mic off** before switching to another specific input. To re-enable after an indicator error, disable first.
+- The existing command router receives final speech only. It shares the action registry, file restrictions and single generation lock. Read-only commands, approved apps and ordinary controls need no click. New mode recipes show a preview. Unchanged low-risk recipes can reuse their review during the current microphone activation. Sensitive steps always need a fresh decision in the native window within 35 seconds. Speech, AI suggestions and other tabs cannot approve them. The wake word cannot authenticate a speaker. Nearby people or media can trigger ordinary commands. Choose your surroundings accordingly.
+- General questions use Ollama. An ambiguous app request can produce a schema-checked suggestion. Say the full command yourself to act on it. A previous action or topic can disambiguate a follow-up until standby. “Wapas pehle wala karo” uses the previous observed volume or brightness from the same conversation. It cannot undo arbitrary operations.
+- Tasks synchronize with an open dashboard's browser-local list. With every tab closed, new tasks stay in server memory until a tab receives them. Open the dashboard before disabling or stopping to retain these additions. An existing browser-only list is unavailable until that browser connects. A single voice timer is in memory and ends on disable or shutdown. Alerts wait until an active conversation turn completes and the desktop unlocks.
+- Native voice owns input and playback while enabled. Manual push-to-talk and browser speech remain available when it is off. Default speaker playback discards mic audio and adds a 480 ms echo guard. Use **Stop** during playback. For isolated headphones or a working echo-cancelled input, set `JARVIS_HEADSET=true` and restart to allow spoken interruption while playing. This path accepts only stop phrases and can take a silence interval plus transcription time. It cannot run a new command. No guarantee of acoustic echo cancellation on speakers.
+- Technical hints, Hindi decoding and script-specific Piper selection help mixed speech. English Lessac handles Latin text and Pratham handles Devanagari. Romanized Hindi pronunciation and short code-switched utterances can be unreliable. Ask for Hindi in Devanagari for Hindi playback. Detailed responses remain on screen. The spoken summary is bounded to 380 characters and skips fenced code.
+
+### Tuning and troubleshooting
+
+Adjust `.env` and restart. The actual microphone input, level, noise estimate, clipping, live wake score, latest transcript and recognition latency are in **Voice**. The score is a model output, not a speaker identity check. Long commands can display an interim transcript after five seconds. Only the final result is actionable.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| JARVIS_WAKE_THRESHOLD / JARVIS_WAKE_COOLDOWN | 0.5 / 2 s | Increase threshold for false triggers. Lower in small increments for missed wakes. |
+| JARVIS_VAD_THRESHOLD / JARVIS_END_MS | 0.45 / 800 | Speech threshold and endpoint silence. Increase silence for longer pauses. |
+| JARVIS_LISTEN_SECONDS / JARVIS_COMMAND_SECONDS | 8 / 30 | Time to begin speaking and maximum clip duration |
+| JARVIS_PREROLL_MS / JARVIS_FOLLOW_SECONDS | 500 / 12 | Pre-speech buffer rounded to 80 ms blocks and follow-up window |
+| JARVIS_WHISPER_MODEL / JARVIS_LANGUAGE | base / auto | Multilingual tiny, base or small. Leave language blank for automatic detection. |
+| JARVIS_VOCABULARY | Built-in list | Optional comma-separated names and terms |
+| JARVIS_LIVE_PREVIEW | true outside Eco | Best-effort display-only intermediate transcription |
+| JARVIS_PIPER_MODEL / JARVIS_HINDI_MODEL | Lessac / Pratham | Local English and Hindi ONNX paths with matching JSON. Use JARVIS_SPEECH_RATE and JARVIS_SPEECH_VOLUME for native audio. |
+
+Run `./setup_voice.sh` after changing the Whisper size. Only the selected model is loaded by the serial worker. If the microphone shows no input, check Ubuntu Sound settings, hardware mute, and `pactl list short sources`. Run the launcher from the desktop user session. For device failures, inspect `pactl get-default-source` and `pactl get-default-sink`. If the indicator cannot start, check `./setup_voice.sh --check`, GTK and the session bus. If audio clips, reduce the input gain. If playback echoes, disable headset mode or use headphones. A cold speech worker can delay the first acknowledgement.
+
+## Manual voice
 
 ```bash
 .venv/bin/python scripts/download_models.py --whisper base --piper-voice en_US-lessac-medium
 ./start.sh
 ```
 
-Set JARVIS_PIPER_MODEL in the ignored .env to the downloaded ONNX path. Use a modern browser with MediaRecorder, Web Audio and microphone permission on loopback. The microphone is requested only on **Push to talk**. Finish manually or pause for silence. Capture stops after 60 seconds. The 10 MiB clip is transcribed from a temporary file deleted after processing. Faster-Whisper uses local cached weights, CPU int8, VAD and language detection. A smaller tiny model is available. Download it explicitly before selecting it. Wake-word detection remains unavailable without a compatible local model.
+Set JARVIS_PIPER_MODEL in the ignored .env to the downloaded ONNX path. Use a modern browser with MediaRecorder, Web Audio and microphone permission on loopback. Browser recording begins only on **Push to talk** with native listening off. Finish manually or pause for silence. Capture stops after 60 seconds. The 10 MiB clip is transcribed from a temporary file deleted after processing. Faster-Whisper uses local cached weights, CPU int8, VAD and language detection. A smaller tiny model is available. Download it explicitly before selecting it. The separate hands-free path requires local wake weights and explicit permission.
 
 One serial voice worker loads Whisper and Piper lazily, reuses them across turns and exits after inactivity. A small Python multiprocessing tracker may remain until shutdown. Turn on **Speak responses** for Piper audio. The fallback allows only installed local browser voices for the detected script. English Piper cannot pronounce every Hinglish term. Devanagari needs a Hindi voice. Speech is queued in order with a 700-character budget and at most 16 pending clips per queue and skips fenced code and long lines. **Stop speaking** clears playback while text can continue. Starting a recording stops playback. The entire generated response remains available on screen.
 
@@ -133,8 +197,8 @@ Other examples include “Show running applications”, “Close Firefox”, “
 
 1. The dashboard connects directly to loopback. The server checks the Host and matching Origin on port 8765, verifies the peer socket's Linux UID using `/proc/net/tcp*` and allows eight WebSockets. A restricted procfs or proxy can prevent connections. Processes already running as your account are inside this trust boundary. Keep the dashboard private.
 2. Only original text or a microphone transcript can request actions. The parser identifies aliases and parameters, validates registered functions and previews the plan before execution. AI output, suggested JSON, webpages and file contents cannot become commands. Conversations have no desktop tools. Natural language support is a finite grammar.
-3. Readings, approved launches and trusted bookmarks run directly. A request can also adjust levels, control a player, start a portal request or create an eligible new file. **Review laptop action** requires a fresh click on the same connection within 35 seconds for power, locking, closing apps, theme changes, moves, renames, replacements, Trash, organization and mode plans. A spoken “yes” cannot approve anything. The manual performance selector is a direct preference change.
-4. Up to five distinct actions run in order. Validation happens first. A failed ordinary step skips the remaining steps. Independent mode steps can report partial success. **Cancel operation** stops future steps, searches and in-progress copies where possible. A program launch or system call already submitted may finish. Completed actions stay in effect. The last ten results are kept in the tab. Launch acknowledgements indicate that a request was sent. Check the window or save prompt yourself.
+3. Readings, approved launches and trusted bookmarks run directly. A request can also adjust levels, control a player, start a portal request or create an eligible new file. **Review laptop action** requires a fresh click on the same connection within 35 seconds for dashboard commands. Native requests use the desktop window. Review is required for power, locking, closing apps, theme changes, moves, renames, replacements, Trash, organization and mode plans. A spoken “yes” cannot approve anything. The manual performance selector is a direct preference change.
+4. Up to five distinct actions run in order. Validation happens first. A failed ordinary step skips the remaining steps. Independent mode steps can report partial success. **Cancel operation** stops future steps, searches and in-progress copies where possible. A program launch or system call already submitted may finish. Completed actions stay in effect. The last ten dashboard results are kept in the tab. Launch acknowledgements indicate that a request was sent. Check the window or save prompt yourself.
 5. `backend/config/applications.json` selects allowed launchers and aliases for VS Code, Chrome, Chromium, Firefox, Terminal, File Manager, Calculator, Text Editor, LibreOffice, Spotify, VLC, Postman, pgAdmin, StarUML, Cursor and System Monitor. Each program must match its Python allowlist. A detected running application or immediate repeat can be skipped. `backend/config/bookmarks.json` maps names to trusted HTTP(S) sites on standard ports. Use HTTPS where possible. Raw URL and executable input is unsupported.
 
 ### Approved folders
@@ -163,6 +227,49 @@ Edit `backend/config/automation_modes.json` and restart. Use one to five registe
 - WebSocket status and generation events include ai_ready, ai_unavailable, ai_processing, ai_response_start, ai_response_chunk, ai_response_complete, ai_cancelled, ai_error and ai_unload_result. Timings measure first visible text, total generation, and audio-end to first text for voice. Tokens/s uses Ollama's evaluation count and duration. Watch CPU and RAM in the dashboard. These percentages cover the entire system.
 - Private files, models, runtime, recordings, credentials and builds stay outside Git. Avoid putting private data in dist or public. Long-term AI memory is outside Phase 6.
 
+## Phase 6.5 verification
+
+Run from the checkout. These tests require no microphone permission. Use a quiet laptop for benchmarks and run suites sequentially.
+
+```bash
+./setup_voice.sh --check
+JARVIS_SIMULATE_POWER=1 .venv/bin/python -m unittest discover -s tests
+.venv/bin/python tests/voice_lab.py
+# Optional after separately fetching the small weights
+JARVIS_WHISPER_MODEL=small .venv/bin/python tests/voice_lab.py
+# Optional GTK Broadway headless test, in an unlocked Ubuntu desktop session
+.venv/bin/python tests/indicator_lab.py
+TEST_NOISE=1 .venv/bin/python tests/indicator_lab.py
+```
+
+The voice lab synthesizes local test speech, runs real ONNX wake detection, Silero VAD, Piper and Whisper, and replaces the speaker sink and action executor. The headless GTK check uses a private display and synthetic input. It exercises the real indicator, session lock query, IPC and fail-closed shutdown. No physical microphone, speaker, privileged action, real application close, login entry or power action is used.
+
+### Recorded lab results
+
+Ubuntu GNOME Wayland, i5-1240P, Python 3.12.3, CPU ONNX Runtime 1.32.0, Faster-Whisper 1.2.1, Piper 1.9.2. These are short process samples, measured as RSS and percent of one logical CPU core. The browser regression used a separate temporary copy on loopback port 18765 because port 8765 was already in use. Only port references were changed for isolation.
+
+| Workload | Memory | CPU |
+| --- | ---: | ---: |
+| Server off-mic, 8 s, one WebSocket | 52.19 MiB idle, 52.82 after 120 commands | 0.25% idle |
+| Headless synthetic standby, digital silence | 96.04 MiB backend + 52.60 MiB GTK | 0.37% + 0.00% |
+| Headless synthetic standby, generated noise | 96.74 MiB backend + 52.12 MiB GTK | 4.75% + 0.00% |
+| Active base voice worker, sampled after six clips | 485.60 MiB | 296.37% during batch |
+| Active small voice worker, separate run | 1018.88 MiB | 270.80% during batch |
+
+The standby sample excludes actual hardware input and a running HTTP listener. Digital silence fell from 5.12% to 0.37% by reusing an identical silent model window. Nonzero audio still runs the detector on every frame. The noisy sample exceeded the 3% goal. No Ollama models loaded during the 120 direct requests. Time, RAM and battery p95 latencies were 1.44, 1.54 and 1.07 ms. The separate push-to-talk worker exited on the five-second idle test.
+
+- On a small fixture set, 3/3 wake examples triggered with 0/8 unrelated activations, both clean and with added synthetic noise. This cannot estimate false wakes per hour. The fixtures use one English voice and reuse the same phrases. They do not predict real-room or accent accuracy.
+- Base and small each matched the expected action type on four English samples and missed two short Hindi commands in the comparison. Hindi script and Hinglish routing have independent text tests. Speech accuracy remains a limitation. Base is the recommended starting point for this laptop. Only base and small were benchmarked. The final base trial took 1.99–2.38 s for English recognition and 3.27–3.87 s for Hindi. The comparison small trial took 5.95–8.11 s and 10.20–10.93 s respectively.
+- With a warmed worker, measured from end of the synthesized clip to the mocked playback call, acknowledgement took 805 ms. A follow-up time question took 2.57 s and an inline wake plus time question took 2.48 s. Both returned a verified time with no model generation. There is no measured physical speaker latency or hardware success rate.
+
+### Guided real-microphone acceptance
+
+1. After setup, enable only when ready. Confirm the GTK indicator, choose an input, check that speech moves the meter and quiet does not clip. Position the laptop where you normally use it. Leave the dashboard in the background or close it.
+2. Try “Hey Jarvis” ten times in quiet and ten with moderate room noise. For each trial wait for standby first. Count correct acknowledgements. Observe a separate period without speaking the phrase and note unintended wakes and elapsed minutes. Do not use recorded voices to approve actions.
+3. Try “Hey Jarvis, kaise ho?”, “Hey Jarvis, open Chrome”, “Jarvis VS Code kholo”, “YouTube par Python tutorial search karo”, “Battery kitni hai?” and “Downloads folder kholo”. Use the full wake phrase again after standby. Only if ready for level changes, note the previous values, try “Volume 40 percent karo” and “Brightness thodi kam karo”, then restore them.
+4. Review “Start coding mode”. Ask “Python decorators samjhao”, “Isko aur simple language mein samjhao”, “Jarvis stop” and “Thank you Jarvis”. Use headphones for interruption tests. Check the privacy window survives browser closure, pauses on lock and recovers after unlock. Disable the microphone and verify the desktop input indicator disappears.
+5. Compare each spoken command with the transcript, intended action and actual result separately. Record matches divided by attempts, false wakes per hour, the recognition latency shown in Voice, and time from end of speech to audible response. Use these physical observations to adjust thresholds. No raw recordings are needed.
+
 ## Repeatable checks
 
 ```bash
@@ -170,7 +277,7 @@ npm run build
 JARVIS_SIMULATE_POWER=1 .venv/bin/python -m unittest discover -s tests -v
 # Start with the project stopped. This test needs a free port 8765.
 JARVIS_SIMULATE_POWER=1 .venv/bin/python tests/startup.py
-JARVIS_SIMULATE_POWER=1 JARVIS_WHISPER_IDLE=5 ./start.sh
+JARVIS_TEST_NO_CAPTURE=1 JARVIS_SIMULATE_POWER=1 JARVIS_WHISPER_IDLE=5 ./start.sh
 ```
 
 In another terminal, run the following sequentially to avoid competing for the model.

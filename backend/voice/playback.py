@@ -17,7 +17,8 @@ def plain(text):
 
 
 class SpeechQueue:
-    def __init__(self, tts, options, send):
+    def __init__(self, tts, options, send, native=None):
+        self.native = native
         self.tts, self.options, self.send = tts, options, send
         self.queue = asyncio.Queue(maxsize=17)  # 16 short utterances and an end marker
         self.remaining = 700 if options.enabled and options.volume else 0
@@ -50,14 +51,20 @@ class SpeechQueue:
             if text is None:
                 return
             hindi = bool(HINDI.search(text))
-            hindi_voice = bool(settings.piper_model and settings.piper_model.name.startswith("hi_"))
+            hindi_voice = settings.hindi_model.is_file()
             data = None
-            if self.tts.available and hindi == hindi_voice:
+            if (hindi and hindi_voice) or (not hindi and self.tts.available):
                 try:
                     data = await self.tts.synthesize(text, self.options.rate, self.options.volume)
                 except Exception:
                     # Native synthesis can fail. No logging of private utterances.
                     pass
+            if self.native:
+                if data:
+                    await self.native(data)
+                else:
+                    await self.send("audio_unavailable")
+                continue
             await self.send("speaking_started")
             if data:
                 await self.send("speech_audio", data=base64.b64encode(data).decode("ascii"), mime="audio/wav", text=text)

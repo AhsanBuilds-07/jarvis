@@ -1,5 +1,6 @@
 """Manual integration suite. Only run when this project's server is stopped."""
 import http.server
+import os
 import subprocess
 import threading
 import time
@@ -19,6 +20,7 @@ def run(script):
 
 
 def main():
+    os.environ['JARVIS_TEST_NO_CAPTURE'] = '1'
     # Binding has to succeed before we try stop.sh. No pre-existing process is touched.
     with http.server.HTTPServer(("127.0.0.1", 8765), Listener) as listener:
         thread = threading.Thread(target=listener.serve_forever, daemon=True)
@@ -37,7 +39,7 @@ def main():
             try:
                 health = httpx.get("http://127.0.0.1:8765/health", trust_env=False).json()
                 assert health["pid"] == server.pid
-                assert health["phase"] == "6"
+                assert health["phase"] == "6.5"
                 ai = httpx.get("http://127.0.0.1:8765/ai/status", trust_env=False).json()
                 assert ai["model"] == "qwen3:1.7b"
                 break

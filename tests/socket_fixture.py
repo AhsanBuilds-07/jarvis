@@ -38,6 +38,7 @@ async def socket(state=READY):
     client.input.put_nowait({"type": "websocket.connect"})
     scope = {"type": "websocket", "headers": [(b"origin", b"http://127.0.0.1:8765"), (b"host", b"127.0.0.1:8765")]}
     with (patch("app.same_user", return_value=True),
+          patch("backend.voice.native_audio.unlocked", return_value=True),
           patch("backend.ai.ollama_client.status", side_effect=lambda model: dict(state, model=model))):
         server = asyncio.create_task(events(WebSocket(scope, client.input.get, client.output.put)))
         try:

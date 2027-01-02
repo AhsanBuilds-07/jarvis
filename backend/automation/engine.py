@@ -14,7 +14,10 @@ _changes = asyncio.Lock()
 
 
 class Engine:
-    def __init__(self, send, unload, profile=None):
+    def __init__(self, send, unload, profile=None, *, guard=None, record=None):
+        self.guard = guard
+        self.record = record
+        self.reviewed = set()
         self.profile = profile
         self.send, self.unload = send, unload
         self.approval = Approval()
@@ -115,9 +118,15 @@ class Engine:
         else:
             steps = [prepare(a) for a in plan]
         expires = None
-        if name or any(s.risk == "sensitive" for s in steps):
+        sensitive = any(s.risk == "sensitive" for s in steps)
+        recipe = (name, plan, minutes)
+        if sensitive or (name and recipe not in self.reviewed):
             lines = [f"Start {name} mode" + (f" · {minutes} minutes" if minutes else "")] if name else []
             expires = await self.approval.ask(self.send, lines + [line for step in steps for line in step.describe()])
+            # The native assistant can reuse a reviewed, unchanged low-risk recipe
+            # for this activation. Sensitive steps always need a new decision.
+            if name and self.record and not sensitive:
+                self.reviewed.add(recipe)
         reports = []
         try:
             if name and name not in {"eco", "normal"}:
@@ -127,6 +136,8 @@ class Engine:
                 if self.stop.is_set():
                     break
                 try:
+                    if self.guard:
+                        await self.guard(step)
                     if step.risk == "low":
                         result = await self.execute(step, tasks)
                     else:
@@ -136,6 +147,8 @@ class Engine:
                             if expires and time.monotonic() >= expires:
                                 raise Unavailable("Approval expired. Request a new review.")
                             result = await self.execute(step, tasks)
+                    if self.record:
+                        self.record(step.action, result)
                     ok = True
                 except (Unavailable, OSError, ValueError, IndexError, KeyError) as exc:
                     result = str(exc) if isinstance(exc, Unavailable) else "Unavailable. Check paths and desktop permissions."

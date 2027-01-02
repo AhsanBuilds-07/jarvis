@@ -311,3 +311,25 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+Phase 6.5 optional local speech assets
+
+openWakeWord by David Scripka, https://github.com/dscripka/openWakeWord
+The streaming ONNX adapter follows the documented upstream feature conventions.
+Upstream code is licensed under Apache-2.0.
+https://www.apache.org/licenses/LICENSE-2.0
+The pretrained Hey Jarvis v0.1, embedding and mel spectrogram assets from
+https://github.com/dscripka/openWakeWord/releases/tag/v0.5.1 are downloaded
+unchanged. The project lists its pretrained models under CC BY-NC-SA 4.0.
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Piper voices are downloaded separately from rhasspy/piper-voices.
+Hindi Pratham medium dataset terms are CC BY-NC-SA 4.0.
+https://huggingface.co/rhasspy/piper-voices/blob/main/hi/hi_IN/pratham/medium/MODEL_CARD
+English Lessac medium directs users to the Lessac Blizzard 2013 dataset terms.
+https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/lessac/medium/MODEL_CARD
+https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html
+
+Faster-Whisper includes the Silero VAD model.
+https://github.com/SYSTRAN/faster-whisper
+https://github.com/snakers4/silero-vad
+Model weights and synthesized recordings are not included in this repository.

@@ -59,6 +59,17 @@ try {
   await page.waitForSelector(".tag .online");
   await checkWidth();
   await page.screenshot({ path: "/tmp/jarvis-home.png" });
+  await click("Hands-free voice");
+  await page.locator(".diagnostics").waitFor();
+  const enable = page.getByRole("button", { name: "Enable hands-free mode" });
+  await page.waitForSelector(".diagnostics [data-ready]");
+  if (await enable.isEnabled()) {
+    await enable.click();
+    await page.getByText(/Allow continuous background/).waitFor();
+    await page.getByRole("button", {name:"Cancel",exact:true}).click();
+  }
+  await click("Close voice");
+  assert.equal(await page.evaluate(() => window.captures), 0);
   await click("Laptop controls");
   await page.waitForSelector(".automation .level");
   assert.equal(await page.locator(".automation input[type=range]").count(), 2);
@@ -216,6 +227,22 @@ try {
     await page.getByTitle("Stop speaking").waitFor({ state: "hidden" });
     assert.equal(await page.evaluate(() => window.captures), 2);
   }
+  // Feed test-only native status events to the browser without granting capture.
+  await page.evaluate(() => {
+    const data = { enabled: true, state: "FOLLOW_UP", capturing: true, transcript: "Current input",
+      response: "Current reply", level: .4, output: 0 };
+    window.lastSocket.onmessage({ data: JSON.stringify({ type: "native_state", data }) });
+  });
+  await page.getByText("Listening for a follow-up").waitFor();
+  await page.getByText("Current reply").waitFor();
+  assert.equal(await page.getByTitle("Push to talk").isDisabled(), true);
+  assert.equal(await page.locator(".amplitude span").count(), 28);
+  await checkWidth();
+  await page.setViewportSize({width:1366, height:768});
+  await page.screenshot({path:"/tmp/jarvis65-layout.png"});
+  await click("Hands-free voice");
+  await page.getByRole("button", {name:"Disable hands-free mode"}).waitFor();
+  await click("Close voice");
   assert.deepEqual(failures, []);
   console.log("Browser dashboard, controls, Eco, approval cancellation, tasks, settings, cancel, simulated Markdown, copy, responsive layout and reconnect OK.");
 } finally {

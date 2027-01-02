@@ -82,8 +82,8 @@ export default function Settings({ jarvis, close }) {
       <Range label="Speed" value={voice.rate} min={.6} max={1.4} step={.1} change={rate => speak({rate})} />
       <Range label="Volume" value={voice.volume} min={0} max={1} step={.05} change={volume => speak({volume})} />
     </div>
-    <label className="wake-toggle"><input type="checkbox" disabled />“Hey Jarvis” wake word</label>
-    <small>{wake || "Push-to-talk only."}</small>
+    <button className="voice-link" onClick={() => { close(); jarvis.openVoice(); }}>Hands-free voice and microphone</button>
+    <small>{jarvis.native.enabled ? "Background voice uses local Piper settings from .env." : wake}</small>
     <button className="done-settings" onClick={close}>Done</button>
   </dialog>;
 }

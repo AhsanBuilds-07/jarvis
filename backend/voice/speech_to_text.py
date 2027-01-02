@@ -33,6 +33,7 @@ class SpeechToText:
                             "Faster-Whisper is not installed. Run pip install -r requirements.txt."
                         ) from exc
                     settings.model_dir.mkdir(parents=True, exist_ok=True)
+                    self._models.clear()
                     self._models[key] = WhisperModel(
                         self.model_size,
                         device="cpu",
@@ -56,3 +57,35 @@ class SpeechToText:
         )
         text = " ".join(segment.text.strip() for segment in segments).strip()
         return {"text": text, "language": getattr(info, "language", None)}
+
+    def pcm(self, data: bytes, interrupt=False):
+        """Private native clips are already mono 16 kHz. Keep them off disk."""
+        import numpy as np
+        audio = np.frombuffer(data, "<i2").astype(np.float32) / 32768.
+        peak = float(np.abs(audio).max(initial=0))
+        if peak < .001:
+            return {"text": "", "uncertain": True}
+        audio *= min(5., .88 / peak)
+        # The native endpoint has already removed long stretches of silence.
+        parts, info = self._model().transcribe(
+            audio, language="en" if interrupt else settings.language, beam_size=2, temperature=0.,
+            initial_prompt="Stop. Wait. Jarvis." if interrupt else None,
+            hotwords=None if interrupt else settings.vocabulary or None, condition_on_previous_text=False,
+            without_timestamps=True, max_new_tokens=160,
+        )
+        parts = list(parts)
+        if not interrupt and info.language == "hi":
+            # Automatic decoding of short Hindi commands often produces garbled
+            # Latin transliteration. Ask the same model for native script.
+            hindi, _ = self._model().transcribe(
+                audio, language="hi", beam_size=3, temperature=0., without_timestamps=True,
+                initial_prompt="नमस्ते अहसान। क्रोम, वी एस कोड, बैटरी, वॉल्यूम, ब्राइटनेस, यूट्यूब।",
+                condition_on_previous_text=False, max_new_tokens=160,
+            )
+            parts = list(hindi)
+        text = " ".join(part.text.strip() for part in parts).strip()
+        uncertain = not text or (not interrupt and info.language not in {"en", "hi"}) or any(
+            part.no_speech_prob > .65 or part.avg_logprob < -1.05 or part.compression_ratio > 2.4
+            for part in parts
+        )
+        return {"text": text, "language": info.language, "uncertain": uncertain}

@@ -15,10 +15,12 @@ from backend.session import Session
 from backend.automation.permissions import same_user
 from backend.system_metrics import metrics
 from backend.voice.voice_service import VoiceService
+from backend.voice.handsfree import HandsFree
 
 DIST = ROOT / "dist"
 LOCAL_HOSTS = {"127.0.0.1:8765", "localhost:8765"}
 voice_service = VoiceService()
+handsfree = HandsFree(voice_service)
 connections = asyncio.Semaphore(8)
 
 
@@ -26,12 +28,14 @@ connections = asyncio.Semaphore(8)
 async def lifespan(app):
     async with ollama_client.pool():
         try:
+            await handsfree.startup()
             yield
         finally:
+            await handsfree.disable(forget=False)
             voice_service.release()
 
 
-app = FastAPI(title="JARVIS local backend", version="6.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="JARVIS local backend", version="6.5.0", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
@@ -53,7 +57,7 @@ async def local_page(request, call_next):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "jarvis-backend", "phase": "6", "pid": os.getpid()}
+    return {"status": "ok", "service": "jarvis-backend", "phase": "6.5", "pid": os.getpid()}
 
 
 @app.get("/metrics")
@@ -86,7 +90,7 @@ async def events(websocket: WebSocket) -> None:
             return
         await websocket.accept()
         try:
-            await Session(websocket, voice_service).run()
+            await Session(websocket, voice_service, handsfree).run()
         except (WebSocketDisconnect, OSError):
             pass
 

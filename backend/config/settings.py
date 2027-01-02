@@ -34,12 +34,19 @@ class Settings:
     language: str | None = os.getenv("JARVIS_LANGUAGE") or None
     max_audio_bytes: int = int(os.getenv("JARVIS_MAX_AUDIO_BYTES", str(10 * 1024 * 1024)))
     piper_model: Path | None = (
-        _project_path(os.environ["JARVIS_PIPER_MODEL"]) if os.getenv("JARVIS_PIPER_MODEL") else None
+        _project_path(os.getenv("JARVIS_PIPER_MODEL", "models/piper/en_US-lessac-medium.onnx"))
+        if os.getenv("JARVIS_PIPER_MODEL", "default") else None
     )
     voice_idle: int = int(os.getenv("JARVIS_WHISPER_IDLE", "25" if eco else "90"))
     speech_rate: float = float(os.getenv("JARVIS_SPEECH_RATE", "1.0"))
     speech_volume: float = float(os.getenv("JARVIS_SPEECH_VOLUME", "1.0"))
-    wake_word_enabled: bool = flag("JARVIS_WAKE_WORD")
+    hindi_model: Path = _project_path(os.getenv("JARVIS_HINDI_MODEL", "models/piper/hi_IN-pratham-medium.onnx"))
+    headset: bool = flag("JARVIS_HEADSET")
+    preview: bool = flag("JARVIS_LIVE_PREVIEW", not eco)
+    vocabulary: str = os.getenv("JARVIS_VOCABULARY", (
+        "Jarvis, Ahsan, VS Code, Visual Studio Code, Chrome, Chromium, Firefox, GitHub, YouTube, "
+        "PostgreSQL, Python, LeetCode, NeetCode, Terminal, Downloads, brightness, volume, Spotify, WhatsApp, ChatGPT"
+    ))[:480]
 
     def __post_init__(self):
         if not 1 <= self.max_audio_bytes <= 10 * 1024**2 or not 1 <= self.voice_idle <= 900:

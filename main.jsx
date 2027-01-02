@@ -25,6 +25,7 @@ import {
 import "./styles.css";
 
 import Core from "./Core";
+import VoicePanel, { LiveVoice } from "./VoicePanel";
 import "@fontsource/space-grotesk/latin-400.css";
 import "@fontsource/space-grotesk/latin-500.css";
 import "@fontsource/space-grotesk/latin-600.css";
@@ -83,7 +84,9 @@ function App() {
   const [settings, showSettings] = useState(false);
   const [expanded, expand] = useState(false);
   const input = useRef();
-  const state = speaking ? "speaking" : error ? "error" : phase;
+  const { native } = jarvis;
+  const [panels, togglePanels] = useState(false);
+  const state = native.enabled ? native.state.toLowerCase() : speaking ? "speaking" : error ? "error" : phase;
   const pending = tasks.filter(t => !t.done);
   const chat = messages.length > 0 || expanded;
   const lowMemory = stats?.available_mib < 1536;
@@ -122,6 +125,8 @@ function App() {
         </strong>
         <Clock />
         <div className="top">
+          <button className={"voice-header" + (native.capturing ? " armed" : "")} title="Hands-free voice"
+            disabled={!online} onClick={jarvis.openVoice}><AudioLines /><span>Voice</span></button>
           <button className="open-controls" title="Laptop controls" disabled={!online} onClick={() => showPanel(true)}>
             <Zap /><span>{jarvis.quality === "Eco" ? "Eco" : "Controls"}</span>
           </button>
@@ -131,7 +136,7 @@ function App() {
           >
             {paused ? <Play /> : <Pause />}
           </button>
-          <button title={voice.enabled ? "Mute responses" : "Speak responses"}
+          <button disabled={native.enabled} title={voice.enabled ? "Mute responses" : "Speak responses"}
             onClick={() => jarvis.changeVoice({...voice, enabled: !voice.enabled})}>
             {voice.enabled ? <Volume2 /> : <VolumeX />}
           </button>
@@ -140,7 +145,7 @@ function App() {
         </div>
       </header>
       {jarvis.mode && <ModeBadge mode={jarvis.mode} open={() => showPanel(true)} />}
-      <main className={(expanded ? "hidden" : chat ? "chatting" : "") + (focus ? " focus" : "")}>
+      <main className={(expanded ? "hidden" : chat ? "chatting" : "") + (focus ? " focus" : "") + (native.enabled ? " handsfree" + (panels ? "" : " compact") : "")}>
         <section className="metrics">
           <small>
             <Activity /> System usage
@@ -174,9 +179,11 @@ function App() {
             Local AI · {jarvis.status}
             {jarvis.model && <span>{jarvis.model}</span>}
           </button>
-          <Core quality={quiet || ["thinking","generating"].includes(phase) ? "Eco" : jarvis.quality}
-            paused={paused || expanded || panel || settings || !!jarvis.approval} pulse={jarvis.pulse} voiceState={state === "acting" ? "understanding" : state} audioLevel={level} />
-          {!chat && <>
+          <Core quality={quiet || native.enabled && native.eco || ["thinking","generating"].includes(state) ? "Eco" : jarvis.quality}
+            paused={paused || expanded || jarvis.showVoice || panel || settings || !!jarvis.approval} pulse={jarvis.pulse} voiceState={state === "acting" ? "understanding" : state} audioLevel={level} />
+          {native.enabled && <button className="panel-toggle" onClick={() => togglePanels(!panels)}>
+            {panels ? "Hide panels" : "CPU " + (stats?.cpu ?? "—") + "% · RAM " + (stats?.ram ?? "—") + "% · Show panels"}</button>}
+          {!native.enabled && !chat && <>
             <h1>Good {h < 12 ? "morning" : h < 17 ? "afternoon" : "evening"}, <em>Ahsan.</em></h1>
             <p>{ai && !ai.ready ? ai.message : "How can I help you today?"}</p>
           </>}
@@ -237,6 +244,7 @@ function App() {
           {jarvis.loaded && !busy && <button onClick={jarvis.unload}>Unload {jarvis.model}</button>}
           {jarvis.modelNotice}
         </div>}
+        {(native.enabled || !online) && <LiveVoice jarvis={jarvis} />}
         <div className="voice-status" role="status">
           {(error || busy || speaking) && <>
             <span className={"state-dot " + state} />{error || labels[state]}
@@ -261,7 +269,7 @@ function App() {
             }} />
           <button type="button" className={"mic-button voice-" + phase}
             title={phase === "listening" ? "Stop listening" : "Push to talk"}
-            disabled={!online || (busy && phase !== "listening")}
+            disabled={!online || native.enabled || (busy && phase !== "listening")}
             onClick={() => phase === "listening" ? jarvis.end() : run("", "audio_start")}>
             {phase === "listening" ? <Square /> : <Mic />}
             <span>{phase === "listening" ? "Finish" : "Push to talk"}</span>
@@ -270,7 +278,7 @@ function App() {
             <button type="button" className="stop" title={stopLabel} aria-label={stopLabel} onClick={jarvis.cancel}><Square /></button> :
             <button disabled={!online || busy} title="Run command"><ArrowUp /></button>}
         </form>
-        {!expanded && <nav>
+        {!expanded && (!native.enabled || panels) && <nav>
           {[[Activity, "System status"], [ListChecks, "My tasks"], [Plus, "Add task"], [CircleHelp, "Help"]].map(([Icon, name]) =>
             <button key={name} disabled={busy || !online} onClick={() => name === "Add task" ? add() : run(name)}>
               <Icon />{name}
@@ -279,6 +287,7 @@ function App() {
       </aside>
       {jarvis.approval && <ConfirmationDialog request={jarvis.approval} decide={jarvis.decide} />}
       {panel && !jarvis.approval && <AutomationPanel jarvis={jarvis} close={() => showPanel(false)} />}
+      {jarvis.showVoice && <VoicePanel jarvis={jarvis} />}
       {settings && <Settings jarvis={jarvis} close={() => showSettings(false)} />}
     </>
   );

@@ -31,9 +31,20 @@ def _recognize(audio):
         path.unlink(missing_ok=True)
 
 
+def _recognize_pcm(pcm, interrupt=False):
+    global _listener
+    _listener = _listener or SpeechToText()
+    return _listener.pcm(pcm, interrupt)
+
+
 def _synthesize(text, rate, volume):
     global _speaker
-    _speaker = _speaker or TextToSpeech()
+    from .playback import HINDI
+    path = settings.hindi_model if HINDI.search(text) else settings.piper_model
+    if not path:
+        return None
+    if not _speaker or _speaker.model != path:
+        _speaker = TextToSpeech(path)
     return _speaker.synthesize(text, rate, volume)
 
 
@@ -77,7 +88,10 @@ class VoiceService:
 
     @property
     def available(self):
-        return bool(settings.piper_model and settings.piper_model.is_file())
+        return TextToSpeech().available
+
+    async def pcm(self, pcm, interrupt=False):
+        return await self._call(_recognize_pcm, pcm, interrupt)
 
     async def synthesize(self, text, rate, volume):
         return await self._call(_synthesize, text, rate, volume)

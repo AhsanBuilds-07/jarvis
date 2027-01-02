@@ -15,6 +15,22 @@ export default function useJarvis() {
   const [options, setOptions] = useState(null);
   const [voice, setVoice] = useState({ enabled: false, rate: 1, volume: 1 });
   const [wake, setWake] = useState("");
+  const [native, setNative] = useState({ state: "DISABLED" });
+  const [devices, setDevices] = useState(null);
+  const [consent, setConsent] = useState(null);
+  const [voiceError, setVoiceError] = useState("");
+  const [showVoice, voicePanel] = useState(false);
+  const [meter] = useState(() => new EventTarget());
+  const background = useRef({});
+  function nativeControl(control, fields = {}) {
+    setVoiceError("");
+    send({ type: "native_control", control, ...fields });
+  }
+  function openVoice() {
+    voicePanel(true);
+    setConsent(null);
+    nativeControl("devices");
+  }
   const [messages, setMessages] = useState([]);
   const [tasks, setTasks] = useState(savedTasks);
   const [phase, setPhase] = useState("idle");
@@ -50,6 +66,7 @@ export default function useJarvis() {
       localStorage.setItem("jarvis.tasks", JSON.stringify(items));
       setTasks(items);
       taskList.current = items;
+      if (background.current.enabled) nativeControl("tasks", { tasks: items });
       return true;
     } catch {
       setError("Could not save tasks in this browser.");
@@ -112,6 +129,33 @@ export default function useJarvis() {
   }
   function handle(event) {
     const { type, data, text } = event;
+    if (type === "input_devices") return setDevices(data);
+    if (type === "native_consent") return setConsent(event);
+    if (type === "native_error") return setVoiceError(event.message);
+    if (type === "native_tasks") {
+      const local = taskList.current;
+      const additions = data.filter(item => String(item.id).startsWith("native-") && !local.some(t => t.id === item.id));
+      if (additions.length && local.length + additions.length <= 300) save([...local, ...additions]);
+      return;
+    }
+    if (type === "native_state") {
+      const before = background.current;
+      if (data.enabled && !before.enabled) {
+        audio.stop();
+        audio.end(true);
+        silent.current = true;
+        nativeControl("tasks", { tasks: taskList.current });
+      }
+      if (data.enabled || before.enabled) level.current = data.output || data.level || 0;
+      if (data.state === "WAKE_DETECTED" && before.state !== data.state) trigger(p => p + 1);
+      meter.dispatchEvent(new CustomEvent("sample", { detail: data }));
+      const { level: input, output, score, noise, clipped, ...state } = data;
+      if (Object.keys(state).some(key => before[key] !== state[key])) {
+        background.current = state;
+        setNative(state);
+      }
+      return;
+    }
     if (type === "connected") {
       setCapabilities(event.capabilities);
       selected.current ||= event.eco ? "Eco" : "Balanced";
@@ -232,6 +276,9 @@ export default function useJarvis() {
         audio.stop();
         audio.end(true);
         setOnline(false);
+        setConsent(null);
+        background.current = {};
+        setNative({ state: "DISCONNECTED" });
         setMode(null);
         setControls(null);
         setActions([]);
@@ -274,6 +321,9 @@ export default function useJarvis() {
     if (!online || (!command && type === "command")) return;
     const control = command.toLowerCase().replace(/^(?:hey )?jarvis[ ,]+/, "")
       .replace(/^(?:please |can you |could you |would you )+/, "").replace(/[.!?।]+$/, "");
+    if (/^enable hands[ -]free mode$/.test(control)) return openVoice();
+    if (/^disable hands[ -]free mode$/.test(control)) return nativeControl("disable");
+    if (native.enabled && /^(stop|stop speaking|wait|bas|ruk jao|chup ho jao)$/.test(control)) return nativeControl("stop");
     if (/^(stop speaking|stop talking|mute|chup ho jao|be quiet|(?:bolna )?band karo|चुप हो जाओ)$/.test(control)) return silence();
     if (approval && /^cancel (shutdown|restart|suspend)$/.test(control)) return decide(false);
     if (/^(stop|stop generating|cancel generation|stop generation|cancel(?: operation| (?:pending )?power action)?|रुको)$/.test(control)) return cancel();
@@ -328,7 +378,7 @@ export default function useJarvis() {
     !ai.running ? "Offline" : !ai.ready ? "Model unavailable" :
     phase === "thinking" ? (loaded ? "Thinking" : "Loading") :
     phase === "generating" ? "Generating" : "Online";
-  return { capabilities, controls, requestControls, approval, decide, actions, mode, quality, changeQuality, model, status, loaded, unload, modelNotice,
+  return { native, devices, meter, nativeControl, voiceError, consent, setConsent, openVoice, showVoice, voicePanel, capabilities, controls, requestControls, approval, decide, actions, mode, quality, changeQuality, model, status, loaded, unload, modelNotice,
     stats, online, ai, options, configure, voice, changeVoice, wake, messages, tasks,
     save, phase, busy: phase !== "idle", speaking, error, level, pulse, silence, cancel, reset, run,
     end: () => audio.end(), refresh: () => send({ type: "ai_status", options: options || undefined }) };

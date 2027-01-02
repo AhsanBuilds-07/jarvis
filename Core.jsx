@@ -51,6 +51,12 @@ void main(){
 
 // Target colour, highlight, rotation speed, ring tilt and luminous streams.
 const modes = {
+  standby:       [0x116bad, 0x4ee8ff, .28, 0, 0],
+  wake_detected: [0x00cfff, 0xd7ffff, 1.9, .33, .85],
+  follow_up:     [0x1180cf, 0x61eaff, .7, .1, .07],
+  transcribing:  [0x447dff, 0x9ceeff, 1.32, .4, .6],
+  executing:     [0x1263ff, 0xffb14f, 1.5, .27, .55],
+  confirmation_required: [0x145eef, 0xffbf72, .57, .12, 0],
   idle:          [0x324fff, 0x39f6ff, .64, 0, 0],
   listening:     [0x138fff, 0x73ffff, 1.1, .12, 0],
   understanding: [0x546fff, 0x8bfcff, 1.5, .6, .2],

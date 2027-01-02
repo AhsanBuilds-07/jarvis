@@ -12,13 +12,14 @@ from backend.config.settings import settings
 
 
 class TextToSpeech:
-    def __init__(self):
+    def __init__(self, model=None):
+        self.model = model or settings.piper_model
         self._voice = None
         self._lock = Lock()
 
     @property
     def available(self) -> bool:
-        return bool(settings.piper_model and settings.piper_model.is_file())
+        return bool(self.model and self.model.is_file() and self.model.with_suffix(".onnx.json").is_file())
 
     def _load(self):
         if self._voice is None and self.available:
@@ -29,15 +30,15 @@ class TextToSpeech:
                 import json
             except ImportError:
                 from piper import PiperVoice
-                self._voice = PiperVoice.load(str(settings.piper_model))
+                self._voice = PiperVoice.load(str(self.model))
             else:
                 options = ort.SessionOptions()
                 options.intra_op_num_threads = 2
                 options.inter_op_num_threads = 1
                 options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-                with open(str(settings.piper_model) + ".json", encoding="utf-8") as handle:
+                with open(str(self.model) + ".json", encoding="utf-8") as handle:
                     config = PiperConfig.from_dict(json.load(handle))
-                session = ort.InferenceSession(str(settings.piper_model), sess_options=options,
+                session = ort.InferenceSession(str(self.model), sess_options=options,
                                                providers=["CPUExecutionProvider"])
                 self._voice = PiperVoice(config=config, session=session)
         return self._voice

@@ -1,6 +1,9 @@
 """Per-WebSocket state. Receiving, metrics and generation progress independently."""
 import asyncio
 from time import perf_counter
+import secrets
+
+from backend.voice import native_audio
 from typing import Literal
 
 from fastapi import WebSocketDisconnect
@@ -34,7 +37,9 @@ class Task(Checked):
 class Request(Checked):
     type: Literal["command", "audio_start", "audio_end", "speaking_stopped", "wake_word_status",
                   "ai_cancel", "new_chat", "clear_chat", "regenerate", "ai_status",
-                  "confirm_action", "visibility", "controls_status", "quality", "ai_unload"]
+                  "confirm_action", "visibility", "controls_status", "quality", "ai_unload", "native_control"]
+    control: Literal["devices", "prepare", "enable", "disable", "stop", "tasks"] | None = None
+    device: str = Field(default="", max_length=240)
     token: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,64}$")
     approve: bool | None = None
     hidden: bool = False
@@ -47,7 +52,9 @@ class Request(Checked):
 
 
 class Session:
-    def __init__(self, socket, voice):
+    def __init__(self, socket, voice, native=None):
+        self.native = native
+        self.challenge = None
         self.socket, self.voice = socket, voice
         self.write_lock = asyncio.Lock()
         self.history = Conversation()
@@ -60,7 +67,7 @@ class Session:
         self.last_id = 0
         self.expiry = None
         self.unloading = None
-        self.engine = Engine(self.reply, self.unload, self.set_profile)
+        self.engine = Engine(self.reply, self.unload, self.set_profile, guard=self.check_lock)
         self.redraw = asyncio.Event()
         self.controls = None
         self.active = None
@@ -68,6 +75,62 @@ class Session:
         self.capture = None
         self.current_id = 0
         self.refresh = asyncio.Event()
+
+    async def check_lock(self, step):
+        if step.risk == "sensitive" and not await asyncio.to_thread(native_audio.unlocked):
+            raise Unavailable("Unlock the desktop first. A supported screen lock API is required.")
+
+    async def native_events(self):
+        native = self.native
+        changed = asyncio.Event()
+        native.listeners.add(changed)
+        changed.set()
+        enabled = False
+        previous = None
+        try:
+            while True:
+                await changed.wait()
+                changed.clear()
+                if native.enabled and not enabled:
+                    await self.silence()
+                    previous = None
+                enabled = native.enabled
+                await self.send("native_state", data=native.snapshot())
+                ids = [(task.id, task.done) for task in native.tasks]
+                if ids != previous and enabled:
+                    await self.send("native_tasks", data=[t.model_dump() for t in native.tasks])
+                    previous = ids
+        finally:
+            native.listeners.discard(changed)
+
+    async def control_native(self, req):
+        native = self.native
+        if not native:
+            raise ValueError
+        try:
+            if req.control == "devices":
+                await self.send("input_devices", data=await asyncio.to_thread(native_audio.devices))
+            elif req.control == "prepare":
+                token = secrets.token_urlsafe(24)
+                self.challenge = token, perf_counter() + 35, req.device
+                await self.send("native_consent", token=token, device=req.device)
+            elif req.control == "enable":
+                consent, self.challenge = self.challenge, None
+                if (not consent or not secrets.compare_digest(consent[0], req.token)
+                        or perf_counter() >= consent[1] or req.approve is not True):
+                    raise Unavailable("Microphone permission expired or denied. Please review again.")
+                await native.enable(consent[2])
+            elif req.control == "disable":
+                self.challenge = None
+                await native.disable()
+            elif req.control == "stop":
+                await native.interrupt()
+            elif req.control == "tasks" and native.enabled:
+                native.sync_tasks(req.tasks)
+            else:
+                raise ValueError
+        except (Unavailable, OSError, ValueError) as exc:
+            await self.send("native_error", message=str(exc) if isinstance(exc, Unavailable) else "Check audio support and permissions.")
 
     async def send(self, kind, **fields):
         async with self.write_lock:
@@ -158,6 +221,9 @@ class Session:
             except TimeoutError:
                 pass
 
+    def spoken_response(self, answer):
+        return answer.response
+
     async def silence(self):
         if self.speech:
             await self.speech.stop()
@@ -165,6 +231,8 @@ class Session:
 
     async def cancel(self):
         self.capture = None
+        if self.native:
+            self.native.manual.discard(self)
         self.engine.stop.set()
         if self.active:
             self.active.cancel()
@@ -214,7 +282,7 @@ class Session:
             if intent.category in {"education", "conversation"}:
                 options = effective(req.options, self.eco)
                 try:
-                    await brain.generate(self.history, text, options, voice=bool(audio), eco=self.eco,
+                    await brain.generate(self.history, text, options, voice=bool(audio) or self.socket is None, eco=self.eco,
                                          educational=intent.category == "education", retry=retry,
                                          send=self.reply, speak=self.speech.feed if self.speech else lambda _: None,
                                          voice_start=started)
@@ -228,7 +296,7 @@ class Session:
                 answer = await asyncio.to_thread(commands.execute, intent, tasks)
                 await self.reply("response", text=answer.response, action=answer.action, task=answer.task)
                 if self.speech:
-                    self.speech.feed(answer.response)
+                    self.speech.feed(self.spoken_response(answer))
         except (AIError, TimeoutError) as exc:
             await self.silence()
             await self.reply("ai_error", message=str(exc) if isinstance(exc, AIError) else "Generation timed out.")
@@ -249,6 +317,9 @@ class Session:
 
     async def dispatch(self, req):
         kind = req.type
+        if kind == "native_control":
+            await self.control_native(req)
+            return
         if kind == "confirm_action":
             if req.model_fields_set == {"type", "token", "approve"}:
                 self.engine.approval.decide(req.token, req.approve)
@@ -316,14 +387,24 @@ class Session:
             if not self.capture:
                 raise ValueError
             req, audio = self.capture
+            if self.native:
+                self.native.manual.discard(self)
             self.capture = None
             await self.reply("listening_stopped")
         else:
             await self.silence()
             self.current_id = req.id
             self.select(req.options)
-            self.speech = SpeechQueue(self.voice, req.voice_options, self.reply)
+            if self.native and self.native.enabled:
+                if kind == "audio_start":
+                    raise ValueError
+            else:
+                self.speech = SpeechQueue(self.voice, req.voice_options, self.reply)
             if kind == "audio_start":
+                if self.native:
+                    if self.native.manual:
+                        raise ValueError
+                    self.native.manual.add(self)
                 self.capture = (req, AudioManager())
                 await self.reply("listening_started")
                 return
@@ -337,6 +418,8 @@ class Session:
         await self.send("connected", message="Live link online", capabilities=await asyncio.to_thread(capabilities), eco=self.eco)
         await self.send("voice_status", data=self.voice.status())
         workers = [asyncio.create_task(self.monitor()), asyncio.create_task(self.check_ai())]
+        if self.native:
+            workers.append(asyncio.create_task(self.native_events()))
         try:
             while True:
                 event = await self.socket.receive()
@@ -354,6 +437,8 @@ class Session:
                     req = Request.model_validate_json(raw)
                     await self.dispatch(req)
                 except (ValidationError, ValueError):
+                    if self.native:
+                        self.native.manual.discard(self)
                     self.capture = None
                     await self.send("request_error", message="Invalid request. Check settings, text length or audio size.")
         finally:

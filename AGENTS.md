@@ -31,8 +31,14 @@ Target an i5-1240P laptop with 16 GB RAM and integrated graphics. Keep the serve
 
 ## Phase 6 desktop automation
 
-- Route only original commands and explicit push-to-talk transcripts through backend/automation. Keep the action registry separate from AI responses. Preserve same-user loopback, exact Host and Origin, single-use confirmation, and cancellation checks.
+- Route only original commands, explicit push-to-talk transcripts and final opt-in native transcripts through backend/automation. Keep the action registry separate from AI responses. Preserve same-user loopback, exact Host and Origin, single-use confirmation, and cancellation checks.
 - Validate JSON aliases, bookmarks and mode steps against fixed capabilities. Keep file operations inside approved folders, bound searches, preview replacements and use Trash. Never use the assistant to run arbitrary shell input or escalate privileges.
 - Reuse the existing session, shared metrics and bounded voice worker. Keep ordinary requests usable when Ollama is offline. Avoid background process or file scans.
 - Use JARVIS_SIMULATE_POWER=1 in tests. Mock all sensitive effects and desktop interactions, use temporary directories for file tests and synthetic input for voice tests. Check the production build, startup, browser, command latency and idle resources as described in README.md.
 - Keep personal history, screenshots and local configuration out of Git. Phase 7 persistent memory and document search are out of scope until requested.
+## Phase 6.5 native voice
+
+- A single FastAPI-owned HandsFree instance may use the native microphone only after explicit dashboard consent. Treat an existing .env wake flag as insufficient. Preserve the separate GTK indicator, fail closed on unknown desktop lock state and suspend input on lock or indicator failure.
+- Permit only final local transcripts from the active voice turn into the trusted user request path. Never dispatch interim transcripts, echoed speech, model output or stop-only audio. Native sensitive confirmations use a fresh token over the private indicator pipes. Keep dashboard confirmations connection-bound.
+- Keep synthetic tests independent of real hardware. Use JARVIS_TEST_NO_CAPTURE=1 for server tests and JARVIS_SIMULATE_POWER=1. Never record physical audio, enable login startup or opt in on the user's behalf. Run the model lab and GTK check separately from the regular tests.
+- Keep audio bounded, off disk for native speech and out of logs. Use one serial speech worker, one inference lock and a bounded in-memory follow-up context. Keep Phase 7 out of scope.
